@@ -1,7 +1,7 @@
 import Foundation
 import CoreData
 
-@objc(IAMMessage)
+@objc(PEIAMMessage)
 class IAMMessage: NSManagedObject {
     
     // MARK: - Convenience Methods

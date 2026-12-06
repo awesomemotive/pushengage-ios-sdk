@@ -149,6 +149,13 @@ final class PEManager: PEManagerType {
     
     /// Handler for custom in-app message actions
     var customActionHandler: PEIAMCustomActionHandler?
+
+    /// Whether the SDK opens http/https links itself (`PushEngageAutoHandleDeeplinkURL`).
+    /// Replaceable so tests can cover both cases.
+    var autoHandleDeeplinkURL: () -> Bool = { Utility.autoHandleDeeplinkURL }
+
+    /// Opens a link the SDK handles itself. Replaceable so tests don't open anything.
+    lazy var openLink: (String?) -> Void = { [weak self] in self?.onClickRedirect(to: $0) }
     
     var notificationPermissionStatus: NotificationServiceType {
         return notificationService
@@ -1090,40 +1097,51 @@ extension PEManager {
              actionId = (custom?[userInfo: PayloadConstants.additionalData] as? [String: Any])?[string: PayloadConstants.actionSelected]
         }
 
+        // The link of what was tapped, and whether the SDK opened it, for the open handler.
+        var url: String?
+        var urlOpenedBySdk = false
+
         if actionId == .defaultActionIdentifier {
             PELogger.debug(className: String(describing: PEManager.self),
                            message: "__DEFAULT_ACTION__")
-            
+
             let deepLink = custom?[string: PayloadConstants.deeplinking]
             let launchURL = custom?[string: PayloadConstants.launchUrlKey]
-            
-            actionId = handleDeepLinkOrLaunchURL(deepLink: deepLink, launchURL: launchURL)
-            
+
+            // An empty deep link counts as none, so the launch URL is used instead.
+            url = [deepLink, launchURL].compactMap { $0 }.first { !$0.isEmpty }
+            actionId = handleDeepLinkOrLaunchURL(url)
+            urlOpenedBySdk = url != nil && actionId == nil
+        } else if let id = actionId, id.contains("://") {
+            // A button whose action is a link.
+            url = id
         }
-        
+
         let notification = PENotification(userInfo: lastNotificationPayload ?? [:])
-        
-        if Utility.autoHandleDeeplinkURL, (notification.isSponsored == 0), let url = actionId, url.starts(with: NetworkConstants.https) || url.starts(with: NetworkConstants.http) {
-            self.onClickRedirect(to: url)
+
+        if autoHandleDeeplinkURL(), (notification.isSponsored == 0), let link = actionId, link.starts(with: NetworkConstants.https) || link.starts(with: NetworkConstants.http) {
+            self.openLink(link)
             actionId = nil
+            urlOpenedBySdk = true
         }
-        
-        self.handleNotificationAction(for: actionType, actionId: actionId)
+
+        self.handleNotificationAction(for: actionType, actionId: actionId,
+                                      url: url, urlOpenedBySdk: urlOpenedBySdk)
     }
-    
-    private func handleDeepLinkOrLaunchURL(deepLink: String?, launchURL: String?) -> String? {
-        let urlToHandle = deepLink ?? launchURL
+
+    private func handleDeepLinkOrLaunchURL(_ urlToHandle: String?) -> String? {
         let notification = PENotification(userInfo: lastNotificationPayload ?? [:])
-        
-        if Utility.autoHandleDeeplinkURL, (notification.isSponsored == 0), let url = urlToHandle, url.starts(with: NetworkConstants.https) || url.starts(with: NetworkConstants.http) {
-            self.onClickRedirect(to: url)
+
+        if autoHandleDeeplinkURL(), (notification.isSponsored == 0), let url = urlToHandle, url.starts(with: NetworkConstants.https) || url.starts(with: NetworkConstants.http) {
+            self.openLink(url)
             return nil
         } else {
             return urlToHandle
         }
     }
         
-     private func handleNotificationAction(for actionType: ActionType, actionId: String?) {
+     private func handleNotificationAction(for actionType: ActionType, actionId: String?,
+                                           url: String?, urlOpenedBySdk: Bool) {
         var clickedButton: String?
         let notification = PENotification(userInfo: lastNotificationPayload ?? [:])
         if let buttons = notification.actionButtons,
@@ -1146,7 +1164,8 @@ extension PEManager {
             return
         }
         
-        let actionCreated = PENotificationAction(actionID: actionId, actionType: actionType)
+        let actionCreated = PENotificationAction(actionID: actionId, actionType: actionType,
+                                                 url: url, urlOpenedBySdk: urlOpenedBySdk)
         let notificationResult = PENotificationOpenResult(notification: notification,
                                                           notificationAction: actionCreated)
         if notification.tag == lastNotificationIdFromAction {

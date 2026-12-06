@@ -216,6 +216,12 @@ package class UserDefaultManager: UserDefaultsType {
         writeSubscriberFields(current, timestamp: Date())
     }
 
+    package func mergeSubscriberFieldsKeepingTimestamp(_ fields: [String: String]) {
+        var current = subscriberFields
+        for (k, v) in fields { current[k] = v }
+        writeSubscriberFields(current, timestamp: subscriberFieldsCacheTimestamp)
+    }
+
     package func removeSubscriberFields(_ names: [String]) {
         var current = subscriberFields
         for n in names { current.removeValue(forKey: n) }
@@ -227,7 +233,7 @@ package class UserDefaultManager: UserDefaultsType {
         userDefaultSharedContainer?[.subscriberFieldsCacheTimestamp] = nil
     }
 
-    private func writeSubscriberFields(_ fields: [String: String], timestamp: Date) {
+    private func writeSubscriberFields(_ fields: [String: String], timestamp: Date?) {
         guard let data = try? JSONEncoder().encode(fields) else { return }
         userDefaultSharedContainer?[.subscriberFieldsCache] = data
         userDefaultSharedContainer?[.subscriberFieldsCacheTimestamp] = timestamp

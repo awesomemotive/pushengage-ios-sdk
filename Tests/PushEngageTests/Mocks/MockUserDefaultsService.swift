@@ -42,6 +42,13 @@ final class MockUserDefaultsService: UserDefaultsType {
         subscriberFieldsCacheTimestamp = nowProvider()
     }
 
+    private(set) var mergeSubscriberFieldsKeepingTimestampCallCount = 0
+
+    func mergeSubscriberFieldsKeepingTimestamp(_ fields: [String: String]) {
+        mergeSubscriberFieldsKeepingTimestampCallCount += 1
+        for (k, v) in fields { subscriberFields[k] = v }
+    }
+
     func removeSubscriberFields(_ names: [String]) {
         removeSubscriberFieldsCallCount += 1
         for n in names { subscriberFields.removeValue(forKey: n) }

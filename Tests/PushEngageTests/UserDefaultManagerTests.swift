@@ -302,6 +302,22 @@ final class UserDefaultManagerTests: XCTestCase {
         XCTAssertEqual(sut.subscriberFields, ["email": "c@d.com"])
     }
 
+    func test_mergeSubscriberFieldsKeepingTimestamp_keepsExistingTimestamp() throws {
+        sut.mergeSubscriberFields(["email": "a@b.com"])
+        let original = try XCTUnwrap(sut.subscriberFieldsCacheTimestamp)
+        Thread.sleep(forTimeInterval: 0.01)
+        sut.mergeSubscriberFieldsKeepingTimestamp(["profile_id": "u1"])
+        XCTAssertEqual(sut.subscriberFields, ["email": "a@b.com", "profile_id": "u1"])
+        XCTAssertEqual(sut.subscriberFieldsCacheTimestamp, original)
+    }
+
+    func test_mergeSubscriberFieldsKeepingTimestamp_noCache_writesFieldsWithoutTimestamp() {
+        sut.clearSubscriberFields()
+        sut.mergeSubscriberFieldsKeepingTimestamp(["profile_id": "u1"])
+        XCTAssertEqual(sut.subscriberFields, ["profile_id": "u1"])
+        XCTAssertNil(sut.subscriberFieldsCacheTimestamp)
+    }
+
     func test_removeSubscriberFields_dropsListedKeys() {
         sut.mergeSubscriberFields(["email": "a@b.com", "first_name": "Alice", "phone": "1234"])
         sut.removeSubscriberFields(["email", "phone"])

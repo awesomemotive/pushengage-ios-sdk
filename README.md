@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <a href="https://cocoapods.org/pods/PushEngage"><img src="https://img.shields.io/cocoapods/v/PushEngage.svg?style=flat-square" alt="CocoaPods"/></a>
   <a href="https://swift.org/package-manager/"><img src="https://img.shields.io/badge/SPM-compatible-brightgreen.svg?style=flat-square" alt="Swift Package Manager"/></a>
   <a href="#"><img src="https://img.shields.io/badge/platform-iOS%2015%2B-blue.svg?style=flat-square" alt="Platform"/></a>
   <a href="#"><img src="https://img.shields.io/badge/language-Swift%20%7C%20Objective--C-orange.svg?style=flat-square" alt="Language"/></a>
@@ -40,7 +39,15 @@ PushEngage is a complete push notification platform that supports **both web and
 
 ## Installation
 
-### Swift Package Manager (Recommended)
+> **Swift Package Manager only from 1.2.0.** CocoaPods trunk became permanently read-only
+> on December 2, 2026, so **1.1.0 is the last PushEngage version on CocoaPods**. Apps already
+> on 1.1.0 or earlier keep installing and working as they are, but won't receive updates. To
+> get 1.2.0 and later, [migrate to Swift Package Manager](#migrating-from-cocoapods-to-swift-package-manager).
+>
+> **Using Flutter or React Native?** The PushEngage plugin adds the iOS SDK for you. Follow the
+> plugin's README instead of the steps below.
+
+### Swift Package Manager
 
 In Xcode, go to **File > Add Package Dependencies** and enter:
 
@@ -48,26 +55,39 @@ In Xcode, go to **File > Add Package Dependencies** and enter:
 https://github.com/awesomemotive/pushengage-ios-sdk
 ```
 
-Select the latest version, then link **PushEngage** to your app target and **PushEngageExtension** to your Notification Service / Content Extension target(s).
+Choose **Up to Next Major Version** from `1.2.0`, then link **PushEngage** to your app target and **PushEngageExtension** to your Notification Service / Content Extension target(s). In an Objective-C app, also link **PushEngageExtension** to the app target, so your code can read notification results.
 
-### CocoaPods
+In a `Package.swift`:
 
-Add to your `Podfile`:
-
-```ruby
-# In your app target
-pod 'PushEngage', '~> 1.1.0'
-
-# In your Notification Service Extension (and Notification Content Extension) target(s)
-pod 'PushEngageExtension', '~> 1.1.0'
+```swift
+.package(url: "https://github.com/awesomemotive/pushengage-ios-sdk.git", from: "1.2.0")
 ```
+
+and depend on `.product(name: "PushEngage", package: "pushengage-ios-sdk")` (app) or
+`.product(name: "PushEngageExtension", package: "pushengage-ios-sdk")` (extensions).
+
+### Migrating from CocoaPods to Swift Package Manager
+
+Your code doesn't change; only how the SDK is added to your project.
+
+1. Close Xcode. Remove the `pod 'PushEngage'` and `pod 'PushEngageExtension'` lines from your `Podfile`.
+   - If they were your only pods, run `pod deintegrate`, then delete the `Podfile`, `Podfile.lock` and
+     the CocoaPods-generated `.xcworkspace`.
+   - Otherwise run `pod install` to remove them.
+2. Open your project (`.xcodeproj`, or the `.xcworkspace` if you still use other pods) and add the
+   package as described above, linking each product to the same targets the pods were in.
+3. If a target fails to find `PushEngage` or `PushEngageExtension`, check that the product is listed
+   under the target's **Build Phases > Link Binary With Libraries**.
+
+> **Remove the pods completely.** Don't keep PushEngage in CocoaPods for one target while another
+> target uses the Swift package (for example the app target on SPM and the extension on CocoaPods).
+> Two copies of the same modules cause duplicate-symbol and module errors.
 
 > **Upgrading from 0.1.x:** the SDK is now split into two modules, and your
 > notification extension targets need three changes:
 >
-> 1. **Dependency** — CocoaPods: replace `pod 'PushEngage'` with
->    `pod 'PushEngageExtension'` in the extension target(s); SPM: link the
->    `PushEngageExtension` product instead of `PushEngage`.
+> 1. **Dependency** — link the `PushEngageExtension` product instead of `PushEngage`
+>    in the extension target(s).
 > 2. **Import** — `import PushEngage` → `import PushEngageExtension`
 >    (Objective-C: `@import PushEngage;` → `@import PushEngageExtension;`).
 > 3. **Call sites** — method names are unchanged, but the class is renamed:
@@ -76,8 +96,8 @@ pod 'PushEngageExtension', '~> 1.1.0'
 >    `PushEngageExtension.didReceiveNotificationExtensionRequest(...)`
 >    (Objective-C: `[PushEngage ...]` → `[PushEngageExtension ...]`).
 >
-> App-target code is unchanged — keep `pod 'PushEngage'` / the `PushEngage`
-> product there, and all existing app APIs work as before.
+> App-target code is unchanged — keep the `PushEngage` product there, and all
+> existing app APIs work as before.
 
 > **Objective-C with modules disabled:** if an app target builds with
 > `CLANG_ENABLE_MODULES = NO` (or uses Objective-C++), also
@@ -85,18 +105,7 @@ pod 'PushEngageExtension', '~> 1.1.0'
 > notification model types (`PENotification`, `PENotificationOpenResult`,
 > `SubscriberDetailsData`) — without modules, the generated `PushEngage-Swift.h`
 > only forward-declares types defined in the `PushEngageExtension` module.
-> Targets with modules enabled (the default) need nothing extra.
-
-Then run:
-
-```bash
-pod install
-```
-
-> **Upgrading from 0.1.x with CocoaPods:** run `pod deintegrate && pod install`
-> (not `pod update`) so the cached single-module `PushEngage.swiftmodule` is
-> fully cleared. If your team uses binary caching for pods (XCRemoteCache,
-> Bazel, etc.), invalidate the cached PushEngage framework as well.
+> With modules enabled (the default), add `@import PushEngageExtension;` instead.
 
 ### Configure the App Group
 
@@ -184,23 +193,56 @@ PushEngage.requestNotificationPermission { granted, error in
 
 ```swift
 PushEngage.setNotificationOpenHandler { result in
-    // actionID is nil when the SDK already opened the URL itself
-    // (PushEngageAutoHandleDeeplinkURL = YES in Info.plist) — don't navigate then.
-    guard let deepLink = result.notificationAction.actionID else { return }
-    print("Notification opened with deep link: \(deepLink)")
+    let action = result.notificationAction
+    // Skip links the SDK already opened (PushEngageAutoHandleDeeplinkURL = YES in Info.plist).
+    guard let url = action.url, !action.urlOpenedBySdk else { return }
+    print("Notification opened with link: \(url)")
 }
 ```
 
 **Objective-C:**
 
 ```objc
+@import PushEngage;
+@import PushEngageExtension; // PENotificationOpenResult and PENotificationAction
+
 [PushEngage setNotificationOpenHandlerWithBlock:^(PENotificationOpenResult * _Nullable result) {
-    // actionID is nil when the SDK already opened the URL itself
-    // (PushEngageAutoHandleDeeplinkURL = YES in Info.plist) — don't navigate then.
-    NSString *deepLink = result.notificationAction.actionID;
-    if (deepLink == nil) { return; }
-    NSLog(@"Notification opened with deep link: %@", deepLink);
+    __auto_type action = result.notificationAction;
+    // Skip links the SDK already opened (PushEngageAutoHandleDeeplinkURL = YES in Info.plist).
+    if (action.url == nil || action.urlOpenedBySdk) { return; }
+    NSLog(@"Notification opened with link: %@", action.url);
 }];
+```
+
+`notificationAction` tells you what was tapped:
+
+| Property | What it holds |
+|----------|---------------|
+| `url` | The link of what was tapped: the notification's deep link (or its launch URL if it has none) for a body tap, or the button's ID for a button whose ID is a link (`scheme://…`). `nil` when there is no link. |
+| `urlOpenedBySdk` | `true` when the SDK already opened `url` itself, so your app shouldn't open it again. |
+| `actionID` | For a button tap, the button's ID. For a body tap, the link. `nil` when the SDK opened the link. Kept for existing apps; `url` and `urlOpenedBySdk` are clearer for new code. |
+
+#### Who Opens the Link
+
+By default the SDK doesn't open a notification's link: it hands it to your handler as `actionID`,
+and your app navigates. Two Boolean keys in your app's `Info.plist` change that. Both default to NO
+when they're missing. Sponsored notifications are the exception: the SDK always opens their link
+and doesn't call your handler.
+
+The Android SDK defaults the other way: it opens the link itself unless you turn
+`com.pushengage.auto_handle_deeplink_url` off. If your app runs on both, set the switch on each so
+they behave the same, and check `urlOpenedBySdk` in your handler on both.
+
+| Key | What it does |
+|-----|--------------|
+| `PushEngageAutoHandleDeeplinkURL` | YES: the SDK opens `http`/`https` links itself, and your handler gets `urlOpenedBySdk = true` (and `actionID = nil`). Other links, such as custom URL schemes, still go to your handler. |
+| `PushEngageInAppEnabled` | Only applies when the SDK opens the link. YES: the link opens in a web view inside your app. NO: it opens in Safari. It doesn't affect in-app messages. |
+
+```xml
+<key>PushEngageAutoHandleDeeplinkURL</key>
+<true/>
+<key>PushEngageInAppEnabled</key>
+<true/>
 ```
 
 ---
@@ -210,7 +252,7 @@ PushEngage.setNotificationOpenHandler { result in
 In-app messages are configured on the PushEngage dashboard and render as HTML overlays inside your
 app. They need no extra setup beyond [Quick Start](#quick-start) step 1: `setInitialInfo` starts
 In-App Messaging and syncs campaigns on app open. No push subscription or notification permission
-is required. Link the `PushEngage` pod in your app target only; In-App Messaging does not run in
+is required. Link `PushEngage` in your app target only; In-App Messaging does not run in
 the Notification Service/Content extensions.
 
 ### Triggering In-App Messages
@@ -285,6 +327,83 @@ scheme is treated as `https`. Other schemes, including custom app deep links suc
 not opened. To navigate inside your app, use a **Custom action** and route on `parameters["action"]`
 in your handler.
 
+### Keeping Banners Clear of Your Navigation
+
+Top and bottom banners sit just inside the screen's safe area, so a bottom banner can cover your
+app's tab bar or toolbar. Set an insets provider to tell the SDK how much extra space to keep, in
+points. Set it once at launch, for example in `application(_:didFinishLaunchingWithOptions:)`.
+Center and full-screen messages are not affected, and without a provider the layout is unchanged.
+
+The SDK calls the provider on the main thread right before each top or bottom banner appears, and
+again when the screen size or device orientation changes while it shows, so it can measure what is on
+screen. It isn't called at other times, so a tab bar that hides or appears mid-display doesn't move
+the banner until then. The
+SDK keeps the provider until you replace it, so capture view controllers weakly (`[weak self]`). If
+the space never changes, just return it:
+
+```swift
+PushEngage.setIAMInsetsProvider { _ in
+    UIEdgeInsets(top: 0, left: 0, bottom: 64, right: 0)
+}
+```
+
+To follow a tab bar across screens, devices and orientations, measure it. This keeps banners clear
+of a `UITabBarController`'s tab bar (including one inside a navigation controller, a presented
+screen or a SwiftUI `TabView`): bottom banners sit above a tab bar at the bottom, and on iPad with
+iOS 18 or later, where the tab bar is at the top, top banners sit below it. Banners drop back to the
+normal position on screens that hide the tab bar:
+
+```swift
+PushEngage.setIAMInsetsProvider { _ in
+    guard let window = UIApplication.shared.connectedScenes
+              .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+          let tabs = visibleTabBarController(from: window.rootViewController) else { return .zero }
+    if tabs.tabBar.window != nil {
+        // Tab bar at the bottom: keep bottom banners above it. The SDK already
+        // keeps clear of the safe area itself.
+        guard !tabs.tabBar.isHidden else { return .zero }
+        let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: window)
+        let bottom = window.bounds.height - window.safeAreaInsets.bottom - bar.minY
+        return UIEdgeInsets(top: 0, left: 0, bottom: max(0, bottom), right: 0)
+    }
+    // iPad on iOS 18 and later shows the tab bar at the top, in a view of its own.
+    // The screen's safe area already makes room for it, so keep top banners below that.
+    guard #available(iOS 18.0, *), tabs.traitCollection.userInterfaceIdiom == .pad,
+          !tabs.isTabBarHidden else { return .zero }
+    var screen = tabs.selectedViewController
+    while let nav = screen as? UINavigationController { screen = nav.topViewController }
+    guard let screen else { return .zero }
+    let top = screen.view.safeAreaInsets.top - window.safeAreaInsets.top
+    return UIEdgeInsets(top: max(0, top), left: 0, bottom: 0, right: 0)
+}
+
+/// Finds the tab bar controller on screen, even when it isn't the window's root.
+@MainActor
+func visibleTabBarController(from controller: UIViewController?) -> UITabBarController? {
+    guard let controller else { return nil }
+    if let tabs = controller as? UITabBarController { return tabs }
+    if let presented = controller.presentedViewController,
+       let tabs = visibleTabBarController(from: presented) { return tabs }
+    for child in controller.children {
+        if let tabs = visibleTabBarController(from: child) { return tabs }
+    }
+    return nil
+}
+```
+
+For a custom tab bar, return its height instead.
+
+Only `top` is used for top banners and only `bottom` for bottom banners. `message.messageId` and
+`message.position` tell you which banner is being laid out, for example to let one campaign sit
+flush at the bottom. Pass `nil` to remove the provider. Negative values count as 0, and the SDK caps
+the space at half the screen's usable height so a banner always stays visible.
+
+```objc
+[PushEngage setIAMInsetsProvider:^UIEdgeInsets(PEIAMMessageInfo * _Nonnull message) {
+    return UIEdgeInsetsMake(0, 0, 64, 0);
+}];
+```
+
 ### Background Refresh (optional)
 
 Campaigns always refresh on app open. To also let iOS refresh them while the app is in the
@@ -317,7 +436,7 @@ refreshing on app open.
 | **Events** | `sendTriggerEvent`, `sendGoal`, `trackEvent`, `addAlert` |
 | **Campaigns** | `automatedNotification` (enable/disable) |
 | **Notification Handlers** | `setNotificationOpenHandler`, `setNotificationWillShowInForegroundHandler` |
-| **In-App Messaging** | `triggerIAMEvent`, `setIAMCustomActionHandler` |
+| **In-App Messaging** | `triggerIAMEvent`, `setIAMCustomActionHandler`, `setIAMInsetsProvider` |
 | **AppDelegate Forwarding** | `registerDeviceToServer`, `receivedRemoteNotification`, `didReceiveRemoteNotification`, `willPresentNotification` (required when swizzling is disabled) |
 
 **Notification Service / Content Extension API** (call on `PushEngageExtension`, from your extension target):

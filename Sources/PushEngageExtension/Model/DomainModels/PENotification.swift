@@ -173,12 +173,28 @@ public typealias PENotificationDisplayNotification = (_ notification: PENotifica
 
     internal(set) public var actionID: String?
     public var actionType: ActionType
+    /// The link of what was tapped: the notification's deep link or launch URL for a
+    /// body tap, or the button's link for a button whose action is a link. `nil` when
+    /// there is no link.
+    internal(set) public var url: String?
+    /// `true` when the SDK already opened `url` itself (http/https links with
+    /// `PushEngageAutoHandleDeeplinkURL` on), so your app shouldn't open it again.
+    internal(set) public var urlOpenedBySdk: Bool
 
     public init(actionID: String?,
-                actionType: ActionType) {
+                actionType: ActionType,
+                url: String?,
+                urlOpenedBySdk: Bool) {
         self.actionID = actionID
         self.actionType = actionType
+        self.url = url
+        self.urlOpenedBySdk = urlOpenedBySdk
         super.init()
+    }
+
+    public convenience init(actionID: String?,
+                            actionType: ActionType) {
+        self.init(actionID: actionID, actionType: actionType, url: nil, urlOpenedBySdk: false)
     }
 }
 

@@ -40,6 +40,9 @@ package protocol UserDefaultsType {
     var subscriberFields: [String: String] { get }
     var subscriberFieldsCacheTimestamp: Date? { get }
     func mergeSubscriberFields(_ fields: [String: String])
+    /// Merges without changing the cache's timestamp, so the other cached fields
+    /// keep their age. An empty or expired cache stays not fresh.
+    func mergeSubscriberFieldsKeepingTimestamp(_ fields: [String: String])
     func removeSubscriberFields(_ names: [String])
     func clearSubscriberFields()
 }

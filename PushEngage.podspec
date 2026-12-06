@@ -1,7 +1,7 @@
 Pod::Spec.new do |spec|
 
   spec.name         = "PushEngage"
-  spec.version      = "1.1.0"
+  spec.version      = "1.2.0"
   spec.summary      = "iOS framework to support APNs Services PushEngage."
   spec.description  = <<-DESC
     PushEngage iOS SDK adds Apple Push Notification support to your app:

@@ -16,6 +16,13 @@ final class PENotificationActionRenameTests: XCTestCase {
         XCTAssertEqual(action.actionType, .taken)
     }
 
+    // The two-argument init predates `url` and `urlOpenedBySdk` and must keep compiling.
+    func test_existingInit_defaultsUrlFields() {
+        let action = PENotificationAction(actionID: "btn-1", actionType: .taken)
+        XCTAssertNil(action.url)
+        XCTAssertFalse(action.urlOpenedBySdk)
+    }
+
     // MARK: - Objective-C bridge preserves the historical class name
     //
     // External Obj-C consumers that wrote `PEnotificationAction *` against the

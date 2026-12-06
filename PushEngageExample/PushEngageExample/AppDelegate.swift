@@ -56,19 +56,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterD
             guard let self = self else { return }
             let additionData = result.notification.additionalData
             print(additionData ?? [:])
-            // actionID is nil when the SDK already opened the URL itself
-            // (PushEngageAutoHandleDeeplinkURL = YES in Info.plist).
-            guard let actionId = result.notificationAction.actionID else {
-                return
-            }
-            if actionId == "Trigger" {
+            let action = result.notificationAction
+            if action.actionID == "Trigger" {
                 let triggerViewController = TriggerViewController()
                 self.rootNavigationController?.pushViewController(triggerViewController, animated: true)
-            } else {
-                let landingViewController = LandingViewController()
-                landingViewController.linkText = actionId
-                self.rootNavigationController?.pushViewController(landingViewController, animated: true)
+                return
             }
+            // Skip links the SDK already opened (PushEngageAutoHandleDeeplinkURL = YES in Info.plist).
+            guard let url = action.url, !action.urlOpenedBySdk else { return }
+            let landingViewController = LandingViewController()
+            landingViewController.linkText = url
+            self.rootNavigationController?.pushViewController(landingViewController, animated: true)
         }
         
         // Set up custom action handler for in-app messages

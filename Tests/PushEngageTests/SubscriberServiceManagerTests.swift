@@ -305,6 +305,155 @@ final class SubscriberServiceManagerTests: XCTestCase {
         wait(for: [exp], timeout: 1.0)
     }
 
+    // MARK: - addProfile keeps the identify/logout field cache in sync
+    //
+    // `logout` skips the network when its cache is fresh and holds none of the
+    // requested names. `addProfile` used to leave `profile_id` out of that cache,
+    // so `identify(email)` → `addProfile` → `logout(["profile_id"])` silently sent
+    // nothing. Android's `addProfileId` already writes the cache on success.
+
+    func test_addProfile_success_freshCache_cachesProfileId() {
+        userDefaults.mergeSubscriberFields(["email": "a@b.com"])
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+        XCTAssertEqual(userDefaults.subscriberFields["profile_id"], "u1")
+        XCTAssertEqual(userDefaults.subscriberFields["email"], "a@b.com")
+    }
+
+    // addProfile says nothing about the other cached fields, so it must not extend
+    // their 24h expiry: an app calling addProfile on every launch would otherwise keep
+    // identify skipping a field the server has since dropped.
+    func test_addProfile_success_freshCache_keepsCacheTimestamp() {
+        let seeded = Date().addingTimeInterval(-23 * 60 * 60)
+        userDefaults.nowProvider = { seeded }
+        userDefaults.mergeSubscriberFields(["email": "a@b.com"])
+        userDefaults.nowProvider = { Date() }
+
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+
+        XCTAssertEqual(userDefaults.subscriberFields["profile_id"], "u1")
+        XCTAssertEqual(userDefaults.subscriberFieldsCacheTimestamp, seeded)
+    }
+
+    // An empty cache knows nothing about the subscriber's other fields, so it must
+    // stay not fresh; only profile_id is recorded.
+    func test_addProfile_success_emptyCache_cachesProfileIdWithoutMarkingFresh() {
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+        XCTAssertEqual(userDefaults.subscriberFields, ["profile_id": "u1"])
+        XCTAssertNil(userDefaults.subscriberFieldsCacheTimestamp)
+    }
+
+    func test_addProfile_success_expiredCache_cachesProfileIdWithoutRefreshing() {
+        let expired = Date().addingTimeInterval(-(PESubscriberFieldsHandler.defaultCacheTTL + 60))
+        userDefaults.nowProvider = { expired }
+        userDefaults.mergeSubscriberFields(["email": "a@b.com"])
+        userDefaults.nowProvider = { Date() }
+
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+
+        XCTAssertEqual(userDefaults.subscriberFields["profile_id"], "u1")
+        XCTAssertEqual(userDefaults.subscriberFieldsCacheTimestamp, expired)
+    }
+
+    // Issue #72: addProfile before identify on an empty cache, then logout(profile_id).
+    func test_emptyCache_addProfileThenIdentify_logoutProfileId_sendsRequest() {
+        let fieldsHandler = PESubscriberFieldsHandler(networkRouter: network, userDefaults: userDefaults)
+
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+        network.enqueueSuccess(okJSON)
+        fieldsHandler.identify(fields: ["email": "a@b.com"]) { _, _ in }
+
+        let before = network.requestCallCount
+        network.enqueueSuccess(okJSON)
+        var logoutResult: Bool?
+        fieldsHandler.logout(fieldNames: ["profile_id"]) { ok, _ in logoutResult = ok }
+
+        XCTAssertEqual(logoutResult, true)
+        XCTAssertEqual(network.requestCallCount, before + 1, "logout(profile_id) must reach the server")
+        guard case .logoutSubscriberFields? = network.requestedRoutes.last else {
+            return XCTFail("Expected a logoutSubscriberFields request, got \(String(describing: network.requestedRoutes.last))")
+        }
+        XCTAssertNil(userDefaults.subscriberFields["profile_id"])
+        XCTAssertEqual(userDefaults.subscriberFields["email"], "a@b.com")
+    }
+
+    // unsubscribe wipes the cache but the server keeps the subscriber's fields, so
+    // after re-subscribing, logout(["email"]) must still reach the server.
+    func test_clearedCache_addProfile_logoutEmail_sendsRequest() {
+        let fieldsHandler = PESubscriberFieldsHandler(networkRouter: network, userDefaults: userDefaults)
+        userDefaults.clearSubscriberFields()
+
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+
+        let before = network.requestCallCount
+        network.enqueueSuccess(okJSON)
+        var logoutResult: Bool?
+        fieldsHandler.logout(fieldNames: ["email"]) { ok, _ in logoutResult = ok }
+
+        XCTAssertEqual(logoutResult, true)
+        XCTAssertEqual(network.requestCallCount, before + 1, "logout(email) must reach the server")
+        guard case .logoutSubscriberFields? = network.requestedRoutes.last else {
+            return XCTFail("Expected a logoutSubscriberFields request, got \(String(describing: network.requestedRoutes.last))")
+        }
+    }
+
+    func test_addProfile_serverError_doesNotCacheProfileId() {
+        userDefaults.mergeSubscriberFields(["email": "a@b.com"])
+        network.enqueueSuccess(errorJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+        XCTAssertNil(userDefaults.subscriberFields["profile_id"])
+        XCTAssertEqual(userDefaults.mergeSubscriberFieldsKeepingTimestampCallCount, 0)
+    }
+
+    func test_addProfile_parsingError_doesNotCacheProfileId() {
+        userDefaults.mergeSubscriberFields(["email": "a@b.com"])
+        network.enqueueSuccess(garbageJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+        XCTAssertNil(userDefaults.subscriberFields["profile_id"])
+    }
+
+    func test_identifyThenAddProfile_logoutProfileId_sendsRequest() {
+        let fieldsHandler = PESubscriberFieldsHandler(networkRouter: network, userDefaults: userDefaults)
+
+        network.enqueueSuccess(okJSON)
+        fieldsHandler.identify(fields: ["email": "a@b.com"]) { _, _ in }
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+
+        let before = network.requestCallCount
+        network.enqueueSuccess(okJSON)
+        var logoutResult: Bool?
+        fieldsHandler.logout(fieldNames: ["profile_id"]) { ok, _ in logoutResult = ok }
+
+        XCTAssertEqual(logoutResult, true)
+        XCTAssertEqual(network.requestCallCount, before + 1, "logout(profile_id) must reach the server")
+        guard case .logoutSubscriberFields? = network.requestedRoutes.last else {
+            return XCTFail("Expected a logoutSubscriberFields request, got \(String(describing: network.requestedRoutes.last))")
+        }
+        XCTAssertNil(userDefaults.subscriberFields["profile_id"])
+    }
+
+    func test_identifyThenAddProfileThenIdentifySameProfileId_skipsRequest() {
+        let fieldsHandler = PESubscriberFieldsHandler(networkRouter: network, userDefaults: userDefaults)
+
+        network.enqueueSuccess(okJSON)
+        fieldsHandler.identify(fields: ["email": "a@b.com"]) { _, _ in }
+        network.enqueueSuccess(okJSON)
+        sut.addProfile(id: "u1") { _, _ in }
+
+        let before = network.requestCallCount
+        var identifyResult: Bool?
+        fieldsHandler.identify(fields: ["profile_id": "u1"]) { ok, _ in identifyResult = ok }
+
+        XCTAssertEqual(identifyResult, true)
+        XCTAssertEqual(network.requestCallCount, before, "Same profile_id is already on the server; no request needed")
+    }
+
     // MARK: - upgradeSubscription
 
     func test_upgradeSubscription_happyPath() {

@@ -49,6 +49,28 @@ final class PENotificationTests: XCTestCase {
         XCTAssertEqual(notification.additionalData?["foo"], "bar")
     }
 
+    // APNs hands numbers and booleans over as NSNumber. One of them in additional data used
+    // to fail the whole decode: no tag, title, link, image or buttons.
+    func test_init_additionalDataWithNumbersAndBooleans_keepsTheRestOfTheNotification() {
+        let userInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["title": "Hello", "body": "World"]],
+            "pe": [
+                "tag": "tag-num-1",
+                "u": "https://example.com/item",
+                "att": "https://example.com/img.png",
+                "ab": [["a": "b1", "b": "Buy"]],
+                "ad": ["count": NSNumber(value: 5), "ok": NSNumber(value: true), "s": "x"]
+            ]
+        ]
+        let notification = PENotification(userInfo: userInfo)
+        XCTAssertEqual(notification.tag, "tag-num-1")
+        XCTAssertEqual(notification.title, "Hello")
+        XCTAssertEqual(notification.launchURL, "https://example.com/item")
+        XCTAssertEqual(notification.attachmentURL, "https://example.com/img.png")
+        XCTAssertEqual(notification.actionButtons?.first?.id, "b1")
+        XCTAssertEqual(notification.additionalData, ["count": "5", "ok": "true", "s": "x"])
+    }
+
     func test_init_preservesRawPayload() {
         let notification = PENotification(userInfo: Fixtures.basicAlertPayload)
         XCTAssertEqual(notification.rawPayload.count, Fixtures.basicAlertPayload.count)
