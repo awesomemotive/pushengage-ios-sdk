@@ -310,10 +310,17 @@ final class SubscriberServiceManager: SubscriberServiceType {
             case .success(let data):
                 do {
                     let decodedData = try JSONDecoder().decode(NetworkResponse.self, from: data)
-                    decodedData.error == nil && decodedData.errorCode == 0 ?
-                    completionHandler?(true, nil)
-                    : completionHandler?(false, .networkResponseFailure(decodedData.errorCode,
-                                                                        decodedData.errorMessage))
+                    if decodedData.error == nil && decodedData.errorCode == 0 {
+                        // Record profile_id so a later logout(["profile_id"]) reaches the
+                        // server, even after identify marks the cache fresh. Keep the
+                        // cache's timestamp: this call says nothing about the other fields,
+                        // so it must not make an empty or expired cache fresh.
+                        self?.userDefault.mergeSubscriberFieldsKeepingTimestamp(["profile_id": id])
+                        completionHandler?(true, nil)
+                    } else {
+                        completionHandler?(false, .networkResponseFailure(decodedData.errorCode,
+                                                                          decodedData.errorMessage))
+                    }
                 } catch {
                     PELogger.error(className: String(describing: SubscriberServiceManager.self),
                                    message: PEError.parsingError.errorDescription ?? "")

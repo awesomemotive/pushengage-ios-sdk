@@ -1,7 +1,7 @@
 import Foundation
 import CoreData
 
-@objc(IAMAnalyticsEvent)
+@objc(PEIAMAnalyticsEvent)
 class IAMAnalyticsEvent: NSManagedObject {
 
     // MARK: - Convenience Methods

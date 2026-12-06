@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Persisted IAM metadata state (contract §2.1) — discovered version, status,
 /// analytics host, the local fetch timestamp for the 1h cache, and an optional
@@ -63,4 +64,14 @@ final class IAMConfiguration {
 
     var siteKey: String?
     var environment: PEEnvironment = .production
+
+    private let insetsLock = NSLock()
+    private var _bannerInsetsProvider: PEIAMInsetsProvider?
+
+    /// Asked per `top`/`bottom` banner for its extra offset, set by the host app
+    /// (`PushEngage.setIAMInsetsProvider`). nil = standard layout.
+    var bannerInsetsProvider: PEIAMInsetsProvider? {
+        get { insetsLock.lock(); defer { insetsLock.unlock() }; return _bannerInsetsProvider }
+        set { insetsLock.lock(); _bannerInsetsProvider = newValue; insetsLock.unlock() }
+    }
 }

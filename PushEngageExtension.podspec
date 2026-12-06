@@ -1,7 +1,7 @@
 Pod::Spec.new do |spec|
 
   spec.name         = "PushEngageExtension"
-  spec.version      = "1.1.0"
+  spec.version      = "1.2.0"
   spec.summary      = "Extension-safe core of the PushEngage iOS SDK."
   spec.description  = <<-DESC
     The extension-safe core of the PushEngage iOS SDK: notification payload

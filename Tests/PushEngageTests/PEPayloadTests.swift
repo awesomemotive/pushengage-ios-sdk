@@ -78,6 +78,56 @@ final class PEPayloadTests: XCTestCase {
         XCTAssertEqual(custom?.additionalData?["k"], "v")
     }
 
+    // The HubSpot workflow action sends free JSON as additional data, so values are not
+    // always strings. One such value used to fail the whole payload decode.
+    func test_decode_additionalDataWithNonStringValues_keepsPayloadAndGivesStrings() throws {
+        let json = """
+        {
+          "aps": {},
+          "pe": {
+            "tag": "t-2",
+            "t": "Title",
+            "ad": {
+              "s": "text",
+              "count": 5,
+              "negative": -3,
+              "ratio": 1.5,
+              "whole": 2.0,
+              "ok": true,
+              "off": false,
+              "none": null,
+              "tags": ["a", "b/c"],
+              "obj": {"k": 1}
+            }
+          }
+        }
+        """
+        let payload = try decode(json)
+        XCTAssertEqual(payload.custom?.tag, "t-2")
+        XCTAssertEqual(payload.custom?.title, "Title")
+        XCTAssertEqual(payload.custom?.additionalData, [
+            "s": "text",
+            "count": "5",
+            "negative": "-3",
+            "ratio": "1.5",
+            "whole": "2",
+            "ok": "true",
+            "off": "false",
+            "none": "null",
+            "tags": #"["a","b/c"]"#,
+            "obj": #"{"k":1}"#
+        ])
+    }
+
+    func test_decode_additionalDataNotAnObject_dropsOnlyAdditionalData() throws {
+        let json = """
+        {"aps": {}, "pe": {"tag": "t-3", "ad": "not an object"}}
+        """
+        let payload = try decode(json)
+        XCTAssertEqual(payload.custom?.tag, "t-3")
+        XCTAssertNil(payload.custom?.additionalData)
+    }
+
     func test_decode_missingCustomBlock_doesNotThrow() throws {
         let json = """
         {"aps": {"alert": {"title": "X", "body": "Y"}}}

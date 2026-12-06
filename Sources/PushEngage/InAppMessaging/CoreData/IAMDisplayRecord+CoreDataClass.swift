@@ -1,7 +1,7 @@
 import Foundation
 import CoreData
 
-@objc(IAMDisplayRecord)
+@objc(PEIAMDisplayRecord)
 class IAMDisplayRecord: NSManagedObject {
     
     // MARK: - Convenience Methods

@@ -5,6 +5,50 @@ All notable changes to the PushEngage iOS SDK are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-06
+
+### Added
+- **Keep banners clear of your app's navigation.** Top and bottom banner in-app
+  messages can now keep extra space from the screen edge, so a bottom banner no longer
+  has to cover your tab bar. Set `setIAMInsetsProvider(_:)`: the SDK asks it
+  for the space right before each banner appears and when the screen size or
+  orientation changes, so your app can
+  return a fixed value or measure its current layout. Center and full-screen messages
+  are unchanged, and without a provider banners are laid out exactly as before. See
+  the README's "Keeping Banners Clear of Your Navigation".
+- **`url` and `urlOpenedBySdk` on notification taps.** `PENotificationAction` now has
+  `url`, the link of what was tapped (deep link, launch URL or a button's link), and
+  `urlOpenedBySdk`, which is `true` when the SDK already opened that link. The Android
+  SDK has the same two fields. `actionID` is unchanged, so existing apps keep working.
+
+### Changed
+- **Swift Package Manager only.** CocoaPods trunk became permanently read-only on
+  December 2, 2026, so 1.1.0 is the last version published to CocoaPods. Versions
+  already installed with CocoaPods keep working as they are, but won't receive
+  updates. From 1.2.0, add the SDK with Swift Package Manager from
+  `https://github.com/awesomemotive/pushengage-ios-sdk`; the README has steps to
+  migrate from CocoaPods. Existing APIs are unchanged.
+
+### Fixed
+- **Crash on launch with in-app messaging in apps that use Apple Pay.** Apps that link
+  PassKit (and GameKit, FinanceKitUI or ProximityReader) crashed with
+  `"IAMMessage" is not a subclass of NSManagedObject` as soon as an in-app campaign
+  synced. The SDK's internal storage classes now have names that can't clash with
+  Apple's frameworks. Existing stored campaigns and display history are kept; no
+  changes are needed in your app.
+- **`logout(fieldNames: ["profile_id"])` not clearing the profile ID.** After setting
+  the profile ID with `addProfile(for:)`, logging it out could be skipped without
+  reaching the server if `identify` or `logout` had run in the previous 24 hours. The
+  profile ID is now cleared as expected.
+- **Notifications with a number or boolean in their additional data.** A notification
+  whose additional data had a value that wasn't text, such as `{"count": 5}`, lost its
+  image and action buttons, reached your notification open handler with no data, and
+  wasn't counted in delivery and click analytics. Such values now reach your app as
+  text (`"5"`, `"true"`), and the rest of the notification is read as normal.
+- **Notifications with an empty deep link.** A tap on a notification whose deep link was
+  empty didn't use its launch URL: the SDK didn't open it, and your handler got an empty
+  `actionID`. The launch URL is now used, as if there were no deep link.
+
 ## [1.1.0] - 2026-09-30
 
 ### Added
@@ -101,6 +145,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - Initial release: push notifications for iOS apps.
 
+[1.2.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/1.2.0
 [1.1.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/1.1.0
 [1.0.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/1.0.0
 [0.1.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/0.1.0

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <model type="com.apple.IDECoreDataModeler.DataModel" documentVersion="1.0" lastSavedToolsVersion="23605" systemVersion="24D60" minimumToolsVersion="Automatic" sourceLanguage="Swift" userDefinedModelVersionIdentifier="">
-    <entity name="IAMAnalyticsEvent" representedClassName="IAMAnalyticsEvent" syncable="YES">
+    <entity name="IAMAnalyticsEvent" representedClassName="PEIAMAnalyticsEvent" syncable="YES">
         <attribute name="btnId" optional="YES" attributeType="String"/>
         <attribute name="btnText" optional="YES" attributeType="String"/>
         <attribute name="btnType" optional="YES" attributeType="String"/>
@@ -15,7 +15,7 @@
             </uniquenessConstraint>
         </uniquenessConstraints>
     </entity>
-    <entity name="IAMDisplayRecord" representedClassName="IAMDisplayRecord" syncable="YES">
+    <entity name="IAMDisplayRecord" representedClassName="PEIAMDisplayRecord" syncable="YES">
         <attribute name="displayDate" attributeType="Date" usesScalarValueType="NO"/>
         <attribute name="id" attributeType="UUID" usesScalarValueType="NO"/>
         <attribute name="messageId" optional="YES" attributeType="String"/>
@@ -26,7 +26,7 @@
             </uniquenessConstraint>
         </uniquenessConstraints>
     </entity>
-    <entity name="IAMMessage" representedClassName="IAMMessage" syncable="YES">
+    <entity name="IAMMessage" representedClassName="PEIAMMessage" syncable="YES">
         <attribute name="actions" optional="YES" attributeType="Binary"/>
         <attribute name="audience" optional="YES" attributeType="Binary"/>
         <attribute name="displayDuration" optional="YES" attributeType="Integer 64" defaultValueString="3000" usesScalarValueType="YES"/>

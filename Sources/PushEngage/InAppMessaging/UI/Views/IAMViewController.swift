@@ -21,6 +21,12 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
     /// rotation piled a new set on top of the old (conflicting constants →
     /// AutoLayout breaks an arbitrary constraint → undefined layout).
     private var positionConstraints: [NSLayoutConstraint] = []
+
+    /// Extra offset, in points, a `top`/`bottom` banner keeps from its edge so it
+    /// stays clear of the host app's navigation
+    /// (`PushEngage.setIAMInsetsProvider`). Resolved on every constraint pass —
+    /// first layout and after rotation — and always 0 for center and full screen.
+    private(set) var bannerExtraInset: CGFloat = 0
     private var initialLoad = true
     private var dismissTimer: Timer?
     private var analyticsManager = IAMAnalyticsManager.shared
@@ -268,21 +274,30 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
         // Use interface orientation rather than device orientation for more reliable results
         let isLandscape = isInterfaceLandscape()
         let standardMargin: CGFloat = 16
-        
+
+        // Asked on every pass (first layout and after rotation) so an app-supplied
+        // provider can re-measure its navigation for the current orientation.
+        bannerExtraInset = IAMBannerInsets.resolve(position: position,
+                                                   messageId: message.id,
+                                                   provider: IAMConfiguration.shared.bannerInsetsProvider,
+                                                   availableHeight: usableHeight())
+
         switch position {
         case .top:
             positionConstraints = Self.bannerConstraints(container: containerView,
                                                          host: view,
                                                          safeArea: safeArea,
                                                          pinnedToTop: true,
-                                                         standardMargin: standardMargin)
+                                                         standardMargin: standardMargin,
+                                                         extraInset: bannerExtraInset)
 
         case .bottom:
             positionConstraints = Self.bannerConstraints(container: containerView,
                                                          host: view,
                                                          safeArea: safeArea,
                                                          pinnedToTop: false,
-                                                         standardMargin: standardMargin)
+                                                         standardMargin: standardMargin,
+                                                         extraInset: bannerExtraInset)
 
         case .center:
             // Center in the screen
@@ -319,15 +334,19 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
     static let bannerMaxWidth: CGFloat = 560
 
     /// Constraints for a `top`/`bottom` banner: pinned to that safe-area edge with
-    /// `standardMargin`, filling the safe area's width less a margin each side.
+    /// `standardMargin` plus the app's `extraInset`, filling the safe area's width
+    /// less a margin each side. `extraInset` only moves the banner along its edge;
+    /// it never changes the width.
     static func bannerConstraints(container: UIView,
                                   host: UIView,
                                   safeArea: UILayoutGuide,
                                   pinnedToTop: Bool,
-                                  standardMargin: CGFloat) -> [NSLayoutConstraint] {
+                                  standardMargin: CGFloat,
+                                  extraInset: CGFloat = 0) -> [NSLayoutConstraint] {
+        let edgeOffset = standardMargin + extraInset
         let edge = pinnedToTop
-            ? container.topAnchor.constraint(equalTo: safeArea.topAnchor, constant: standardMargin)
-            : container.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor, constant: -standardMargin)
+            ? container.topAnchor.constraint(equalTo: safeArea.topAnchor, constant: edgeOffset)
+            : container.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor, constant: -edgeOffset)
 
         // Preferred width: fill the safe area. Yields to the cap, which is required.
         let fill = container.widthAnchor.constraint(equalTo: safeArea.widthAnchor,
@@ -387,16 +406,23 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
     /// max(width, height) — the LONG side even in landscape — producing a "cap"
     /// taller than the screen, which clipped content unreachably.
     private func maxContentHeight() -> CGFloat {
-        let standardMargin: CGFloat = 16
-        let safeFrameHeight = view.safeAreaLayoutGuide.layoutFrame.height
-        let safeHeight = safeFrameHeight > 0 ? safeFrameHeight : UIScreen.main.bounds.height
-        let available = max(0, safeHeight - standardMargin * 2)
+        let available = usableHeight()
         let position = IAMPosition(rawValue: message.position) ?? .center
         if position == .center {
             let factor: CGFloat = isInterfaceLandscape() ? 0.6 : 0.5
             return min(available, UIScreen.main.bounds.height * factor)
         }
-        return available
+        // A banner moved off its edge by the app's inset has that much less room.
+        return max(0, available - bannerExtraInset)
+    }
+
+    /// The CURRENT screen's safe-area height minus the standard 16pt margin on
+    /// both ends. Falls back to the screen height before the view has a safe area.
+    private func usableHeight() -> CGFloat {
+        let standardMargin: CGFloat = 16
+        let safeFrameHeight = view.safeAreaLayoutGuide.layoutFrame.height
+        let safeHeight = safeFrameHeight > 0 ? safeFrameHeight : UIScreen.main.bounds.height
+        return max(0, safeHeight - standardMargin * 2)
     }
     
     private func setupTapGesture() {

@@ -15,6 +15,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = UINavigationController(rootViewController: makeRootViewController())
         window.makeKeyAndVisible()
         self.window = window
+
+        // QA shortcut: `-PEBannerInsetsDemoEvent <event>` opens the banner insets demo.
+        // Only on a configured install: on a fresh one, enter the app ID in Settings
+        // first, or the shortcut does nothing.
+        if DemoPrefs.shared.isConfigured {
+            DispatchQueue.main.async { [weak window] in
+                BannerInsetsDemoViewController.presentFromLaunchArguments(over: window?.rootViewController)
+            }
+        }
     }
 
     private func makeRootViewController() -> UIViewController {

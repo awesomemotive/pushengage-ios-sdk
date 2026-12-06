@@ -969,6 +969,46 @@ public typealias PEIAMCustomActionHandler = (_ actionId: String, _ parameters: [
             manager.customActionHandler = handler
         }
     }
+
+    /// Keeps `top` and `bottom` banner in-app messages clear of your app's own
+    /// navigation, such as a tab bar or toolbar, by letting your app supply the
+    /// extra space each time a banner is laid out.
+    ///
+    /// The provider is called on the main thread right before each `top` or `bottom`
+    /// banner appears, and again when the screen size or device orientation changes
+    /// while it shows, so it can measure your current layout on every screen, device
+    /// and orientation. Return the extra space in points, on top of the safe area and the SDK's standard margin: only `top` is
+    /// used for top banners and only `bottom` for bottom banners. Return `.zero` for
+    /// the standard layout. Center and full-screen messages are unaffected and never
+    /// call the provider. Pass `nil` to remove it; without a provider banners use the
+    /// standard layout. The SDK keeps the provider, so capture view controllers
+    /// weakly (`[weak self]`).
+    ///
+    /// Example usage, fixed space:
+    /// ```
+    ///   PushEngage.setIAMInsetsProvider { _ in
+    ///       UIEdgeInsets(top: 0, left: 0, bottom: 64, right: 0)
+    ///   }
+    /// ```
+    ///
+    /// Example usage, measuring a standard tab bar (see the README for a helper that
+    /// also finds a tab bar that isn't the window's root):
+    /// ```
+    ///   PushEngage.setIAMInsetsProvider { _ in
+    ///       guard let window = UIApplication.shared.connectedScenes
+    ///                 .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+    ///             let tabs = window.rootViewController as? UITabBarController,
+    ///             !tabs.tabBar.isHidden else { return .zero }
+    ///       let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: window)
+    ///       // On iPad the tab bar can sit at the top of the screen; leave bottom banners alone then.
+    ///       guard bar.minY > window.bounds.midY else { return .zero }
+    ///       let bottom = window.bounds.height - window.safeAreaInsets.bottom - bar.minY
+    ///       return UIEdgeInsets(top: 0, left: 0, bottom: max(0, bottom), right: 0)
+    ///   }
+    /// ```
+    @objc public static func setIAMInsetsProvider(_ provider: PEIAMInsetsProvider?) {
+        IAMConfiguration.shared.bannerInsetsProvider = provider
+    }
 }
 
 // MARK: - Method Swizzling

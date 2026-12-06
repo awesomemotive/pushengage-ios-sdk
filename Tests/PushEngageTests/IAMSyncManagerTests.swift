@@ -83,6 +83,10 @@ final class IAMSyncManagerTests: XCTestCase {
         network = NetworkServiceFake()
         repository = IAMRepository()
         try repository.replaceAllMessages([])
+        // Display records outlive a full replace on purpose (frequency caps are
+        // lifetime), so ones a previous run left for the same campaign IDs would be
+        // re-attached and inflate this run's counts. Start each test without them.
+        try IAMCoreDataManager.shared.clearAllRecords(forEntityName: "IAMDisplayRecord")
         manager = IAMSyncManager(repository: repository,
                                  networkService: network,
                                  prefs: prefs,
