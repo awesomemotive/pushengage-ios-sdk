@@ -71,6 +71,26 @@ final class SubscriberServiceManagerTests: XCTestCase {
         wait(for: [exp], timeout: 1.0)
     }
 
+    func test_sendGoal_networkFailure_callsBackWithTheError() {
+        network.enqueueFailure(.networkNotReachable)
+        let exp = expectation(description: "completion")
+        sut.sendGoal(goal: Goal(name: "purchase", count: 1, value: 1.0)) { success, error in
+            XCTAssertFalse(success)
+            if case .networkNotReachable? = error { exp.fulfill() } else { XCTFail("unexpected error \(String(describing: error))") }
+        }
+        wait(for: [exp], timeout: 1.0)
+    }
+
+    func test_sendGoal_requestThatCannotBeBuilt_callsBackWithTheError() {
+        network.enqueueFailure(.requestFailureException)
+        let exp = expectation(description: "completion")
+        sut.sendGoal(goal: Goal(name: "purchase", count: 1, value: .nan)) { success, error in
+            XCTAssertFalse(success)
+            if case .requestFailureException? = error { exp.fulfill() } else { XCTFail("unexpected error \(String(describing: error))") }
+        }
+        wait(for: [exp], timeout: 1.0)
+    }
+
     // MARK: - addSubscriber
 
     func test_addSubscriber_happyPath_storesHashAndResetsFlags() {
@@ -519,6 +539,18 @@ final class SubscriberServiceManagerTests: XCTestCase {
         XCTAssertEqual(network.requestCallCount, 0)
     }
 
+    func test_updateDynamicSegments_nonFiniteDuration_failsWithoutCrashing() {
+        // A NaN duration used to raise an uncatchable Objective-C exception in
+        // JSONSerialization and terminate the app.
+        let exp = expectation(description: "completion")
+        sut.update(dynamic: [["name": "premium", "duration": Double.nan]]) { success, error in
+            XCTAssertFalse(success)
+            if case .parsingError? = error { exp.fulfill() } else { XCTFail() }
+        }
+        wait(for: [exp], timeout: 1.0)
+        XCTAssertEqual(network.requestCallCount, 0)
+    }
+
     // MARK: - segmentHashArray
 
     func test_segmentHashArray_happyPath() {
@@ -580,9 +612,6 @@ final class SubscriberServiceManagerTests: XCTestCase {
 
     // MARK: - updateSettingPermission (writes flags)
 
-    /// Production behavior: writes through to UserDefaults.
-    /// The dispatch group inside updateSettingPermission waits up to NetworkConstants.requestTimeout
-    /// for syncSiteInfo to complete — our mock fires synchronously, so it returns immediately.
     func test_updateSettingPermission_grantedRunsSyncAndUpdate() {
         // syncSiteInfo response + updateSubscriberStatus response, both 0
         network.stubbedResults = [

@@ -189,6 +189,10 @@ final class IAMDisplayRulesEngine {
         deviceProperties.cacheNotificationPermission(enabled: enabled)
     }
 
+    func clearSubscriberState() {
+        deviceProperties.clearSubscriberState()
+    }
+
 
     // MARK: - Time Window Evaluation
     

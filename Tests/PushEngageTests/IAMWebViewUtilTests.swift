@@ -28,13 +28,20 @@ final class IAMWebViewUtilTests: XCTestCase {
         XCTAssertEqual(prepared, "<!DOCTYPE html><html><body><p>No content available</p></body></html>")
     }
 
-    func testFullDocumentGetsPEBridgePolyfillInjectedInsideHeadBeforeBody() throws {
+    func testSDKScriptsRunAsMainFrameUserScripts() {
+        let scripts = IAMWebViewUtil.sdkUserScripts()
+        XCTAssertEqual(scripts.map(\.source), [IAMWebViewUtil.bridgePolyfill,
+                                               IAMWebViewUtil.heightFallbackScript,
+                                               IAMWebViewUtil.actionBindingScript])
+        XCTAssertEqual(scripts.map(\.injectionTime), [.atDocumentStart, .atDocumentEnd, .atDocumentEnd])
+        XCTAssertTrue(scripts.allSatisfy(\.isForMainFrameOnly))
+    }
+
+    func testSDKScriptsAreNotPartOfThePreparedDocument() {
         let prepared = IAMWebViewUtil.prepareHtmlContent(fullDocument)
-        let polyfillIndex = try XCTUnwrap(prepared.range(of: "window.PEBridge = {")).lowerBound
-        let headCloseIndex = try XCTUnwrap(prepared.range(of: "</head>")).lowerBound
-        let bodyOpenIndex = try XCTUnwrap(prepared.range(of: "<body>")).lowerBound
-        XCTAssertLessThan(polyfillIndex, headCloseIndex)
-        XCTAssertLessThan(headCloseIndex, bodyOpenIndex)
+        XCTAssertFalse(prepared.contains("window.PEBridge = {"))
+        XCTAssertFalse(prepared.contains("window.onload = function()"))
+        XCTAssertFalse(prepared.contains("data-pe-bound"))
     }
 
     func testFullDocumentKeepsOriginalContentAndGetsOnlyTheMinimalCSS() {
@@ -58,18 +65,13 @@ final class IAMWebViewUtilTests: XCTestCase {
         XCTAssertFalse(prepared.contains("p, h1"))
     }
 
-    func testPolyfillIsInjectedBeforeTheMinimalCSS() throws {
+    func testMinimalCSSIsInjectedInsideHeadBeforeBody() throws {
         let prepared = IAMWebViewUtil.prepareHtmlContent(fullDocument)
-        let polyfillIndex = try XCTUnwrap(prepared.range(of: "window.PEBridge = {")).lowerBound
         let cssIndex = try XCTUnwrap(prepared.range(of: "background-color: transparent;")).lowerBound
-        XCTAssertLessThan(polyfillIndex, cssIndex)
-    }
-
-    func testHeightMeasurementScriptIsInjectedBeforeTheClosingBodyTag() throws {
-        let prepared = IAMWebViewUtil.prepareHtmlContent(fullDocument)
-        let fallbackIndex = try XCTUnwrap(prepared.range(of: "window.onload = function()")).lowerBound
-        let bodyCloseIndex = try XCTUnwrap(prepared.range(of: "</body>")).lowerBound
-        XCTAssertLessThan(fallbackIndex, bodyCloseIndex)
+        let headCloseIndex = try XCTUnwrap(prepared.range(of: "</head>")).lowerBound
+        let bodyOpenIndex = try XCTUnwrap(prepared.range(of: "<body>")).lowerBound
+        XCTAssertLessThan(cssIndex, headCloseIndex)
+        XCTAssertLessThan(headCloseIndex, bodyOpenIndex)
     }
 
     // MARK: - Polyfill semantics (§7.2)
@@ -131,7 +133,7 @@ final class IAMWebViewUtilTests: XCTestCase {
     func testBodyWithoutHeadGetsAHeadCreatedAroundTheInjections() {
         let prepared = IAMWebViewUtil.prepareHtmlContent("<html><body><p>Hello</p></body></html>")
         XCTAssertTrue(prepared.contains("<head>"))
-        XCTAssertTrue(prepared.contains("window.PEBridge = {"))
+        XCTAssertTrue(prepared.contains("background-color: transparent;"))
         XCTAssertTrue(prepared.contains("<p>Hello</p>"))
         // No duplicated body tag
         XCTAssertEqual(prepared.components(separatedBy: "<body").count - 1, 1)
@@ -141,9 +143,9 @@ final class IAMWebViewUtilTests: XCTestCase {
         let prepared = IAMWebViewUtil.prepareHtmlContent("<p>Just a fragment</p>")
         XCTAssertTrue(prepared.contains("<!DOCTYPE html>"))
         XCTAssertTrue(prepared.contains("<p>Just a fragment</p>"))
-        let polyfillIndex = try XCTUnwrap(prepared.range(of: "window.PEBridge = {")).lowerBound
+        let cssIndex = try XCTUnwrap(prepared.range(of: "background-color: transparent;")).lowerBound
         let fragmentIndex = try XCTUnwrap(prepared.range(of: "<p>Just a fragment</p>")).lowerBound
-        XCTAssertLessThan(polyfillIndex, fragmentIndex)
+        XCTAssertLessThan(cssIndex, fragmentIndex)
     }
 
     func testStructurelessFragmentThatDodgesViewportWrappingGetsInjectionsPrependedAndDoctypeAdded() {
@@ -151,7 +153,7 @@ final class IAMWebViewUtilTests: XCTestCase {
         let fragment = "<meta name=\"viewport\" content=\"width=device-width\"><p>hi</p>"
         let prepared = IAMWebViewUtil.prepareHtmlContent(fragment)
         XCTAssertTrue(prepared.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<!DOCTYPE html>"))
-        XCTAssertTrue(prepared.contains("window.PEBridge = {"))
+        XCTAssertTrue(prepared.contains("background-color: transparent;"))
         XCTAssertTrue(prepared.contains("<p>hi</p>"))
     }
 
@@ -199,7 +201,7 @@ final class IAMWebViewUtilTests: XCTestCase {
         // occurrence only.
         let html = "<html><head></head><body><p>text with </head> inside</p></body></html>"
         let prepared = IAMWebViewUtil.prepareHtmlContent(html)
-        XCTAssertEqual(prepared.components(separatedBy: "window.PEBridge = {").count - 1, 1)
+        XCTAssertEqual(prepared.components(separatedBy: "background-color: transparent;").count - 1, 1)
     }
 
     func testFullScreenPreparationKeepsViewportFillingHeight() {
@@ -232,12 +234,5 @@ final class IAMWebViewUtilTests: XCTestCase {
         let standard = IAMWebViewUtil.prepareHtmlContent(fullDocument)
         XCTAssertFalse(standard.contains("min-height: 100% !important;"))
         XCTAssertFalse(standard.contains("margin: 0 !important;"))
-    }
-
-    func testPreparedOutputSurvivesASecondPassWithoutDoubleInjection() {
-        // The double-injection guard string survives preparation, so even if
-        // content is prepared twice the bridge is defined once at runtime.
-        let once = IAMWebViewUtil.prepareHtmlContent(fullDocument)
-        XCTAssertTrue(once.contains("if (window.PEBridge) return;"))
     }
 }

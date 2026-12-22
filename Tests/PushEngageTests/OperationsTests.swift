@@ -130,11 +130,6 @@ final class OperationsTests: XCTestCase {
 
     // MARK: - DownloadAttachmentOperation
 
-    // For the cancel-during-main paths we drive the operation synchronously via
-    // `start()` rather than an OperationQueue, because the SDK's cancel(with:)
-    // does NOT advance isFinished, so the queue's completionBlock would never
-    // fire and the test would time out.
-
     func test_downloadAttachmentOperation_nilInput_cancels() {
         let op = DownloadAttachmentOperation(inputValue: nil)
         op.start()

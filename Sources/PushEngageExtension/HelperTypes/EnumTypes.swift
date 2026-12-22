@@ -81,11 +81,17 @@ struct AnyCodable: Decodable {
         }
     }
     
+    static let maxNestingDepth = 64
+
     init(value: Any) {
         self.value = value
     }
-    
+
     init(from decoder: Decoder) throws {
+        guard decoder.codingPath.count <= AnyCodable.maxNestingDepth else {
+            throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: decoder.codingPath,
+                  debugDescription: "Nesting deeper than \(AnyCodable.maxNestingDepth) levels"))
+        }
         if let container = try? decoder.container(keyedBy: CodingKeys.self) {
             var result = [String: Any]()
             try container.allKeys.forEach { (key) throws in

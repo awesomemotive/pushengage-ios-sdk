@@ -52,7 +52,15 @@ private indirect enum IAMJSONValue: Codable {
         init?(intValue: Int) { nil }
     }
 
+    static let maxNestingDepth = 64
+
     init(from decoder: Decoder) throws {
+        guard decoder.codingPath.count <= IAMJSONValue.maxNestingDepth else {
+            throw DecodingError.dataCorrupted(DecodingError.Context(
+                codingPath: decoder.codingPath,
+                debugDescription: "Nesting deeper than \(IAMJSONValue.maxNestingDepth) levels"
+            ))
+        }
         if let container = try? decoder.container(keyedBy: DynamicKey.self) {
             var object: [String: IAMJSONValue] = [:]
             for key in container.allKeys {

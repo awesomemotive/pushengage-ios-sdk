@@ -44,12 +44,25 @@ enum IAMNetworkError: Error, LocalizedError {
 /// (`iam_analytics`) hosts; the analytics host is persisted for later posts.
 final class IAMNetworkServiceImpl: IAMNetworkServiceType {
 
-    private let session: URLSession
+    let session: URLSession
     private let prefs: IAMPrefs
     private let configuration: IAMConfiguration
     private let now: () -> Date
 
-    init(session: URLSession = .shared,
+    static let defaultSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    static func usableHost(_ candidate: String?) -> String? {
+        PEServerHost.usable(candidate)
+    }
+
+    init(session: URLSession = IAMNetworkServiceImpl.defaultSession,
          prefs: IAMPrefs = .shared,
          configuration: IAMConfiguration = .shared,
          now: @escaping () -> Date = Date.init) {
@@ -111,18 +124,18 @@ final class IAMNetworkServiceImpl: IAMNetworkServiceType {
 
                 // Follow the metadata api block for host discovery, falling back
                 // to the IAM base host when a field is missing/empty.
-                let campaignsHost = metadata.api?.backendCdn.flatMap { $0.isEmpty ? nil : $0 } ?? base
-                let analyticsHost = metadata.api?.iamAnalytics.flatMap { $0.isEmpty ? nil : $0 } ?? base
+                let campaignsHost = Self.usableHost(metadata.api?.backendCdn) ?? base
+                let analyticsHost = Self.usableHost(metadata.api?.iamAnalytics) ?? base
 
                 self.get(host: campaignsHost, path: IAMNetworkConstants.campaignsPath,
                          query: [URLQueryItem(name: "version", value: version),
                                  URLQueryItem(name: "site_key", value: siteKey)],
-                         as: IAMEnvelope<[IAMMessageResponse]>.self) { campaignsResult in
+                         as: IAMEnvelope<IAMCampaignList>.self) { campaignsResult in
                     switch campaignsResult {
                     case .failure(let error):
                         completion(.failure(error))
                     case .success(let campaignsEnvelope):
-                        let campaigns = campaignsEnvelope.data ?? []
+                        let campaigns = campaignsEnvelope.data?.campaigns ?? []
                         PELogger.debug(
                             className: String(describing: IAMNetworkServiceImpl.self),
                             message: "Fetched \(campaigns.count) campaigns for version \(version) from \(campaignsHost)"
@@ -149,7 +162,7 @@ final class IAMNetworkServiceImpl: IAMNetworkServiceType {
             return
         }
         // Prefer the metadata-advertised analytics host; fall back to the base.
-        let host = prefs.iamAnalyticsUrl.isEmpty ? metadataBaseUrl() : prefs.iamAnalyticsUrl
+        let host = Self.usableHost(prefs.iamAnalyticsUrl) ?? metadataBaseUrl()
 
         // One POST per event (no batching in v1); stop at the first retryable failure
         // so the events behind it stay queued for the next flush.
@@ -208,8 +221,8 @@ final class IAMNetworkServiceImpl: IAMNetworkServiceType {
     /// per-environment IAM constant. IAM has its own host (not the
     /// notification CDN).
     func metadataBaseUrl() -> String {
-        if !prefs.iamBaseUrl.isEmpty {
-            return prefs.iamBaseUrl
+        if let base = Self.usableHost(prefs.iamBaseUrl) {
+            return base
         }
         switch configuration.environment {
         case .production:

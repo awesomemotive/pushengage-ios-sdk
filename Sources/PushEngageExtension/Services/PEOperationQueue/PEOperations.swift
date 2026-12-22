@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import UniformTypeIdentifiers
 import UserNotifications
 
 // MARK: - Download operation is create in operation Queue for future depenceny and it make api call sync
@@ -35,27 +36,28 @@ package final class DownloadAttachmentOperation: ChainedAsyncResultOperation<Dow
         }
         let networkService = input.networkService
         networkService.requestDownload(.getImage(attachmentString)) { [weak self] result in
+            guard let self = self, !self.isCancelled else { return }
             switch result {
             case .success(let result):
                 do {
-                    try self?.updateAttactment(content: input.contentToModifiy,
-                                               attachmentString: attachmentString,
-                                               urlName: result.0,
-                                               response: result.1)
+                    try self.updateAttactment(content: input.contentToModifiy,
+                                              attachmentString: attachmentString,
+                                              urlName: result.0,
+                                              response: result.1)
                     PELogger.info(className: String(describing: DownloadAttachmentOperation.self),
                                   message: "updated-attachements")
-                    self?.finish(with: .success("updated-attachements"))
+                    self.finish(with: .success("updated-attachements"))
                     
                 } catch let error {
                     PELogger.error(className: String(describing: DownloadAttachmentOperation.self),
                                    message: error.localizedDescription)
-                    self?.finish(with: .failure(.underlying(error: error)))
+                    self.finish(with: .failure(.underlying(error: error)))
                     
                 }
             case.failure(let error):
                 PELogger.error(className: String(describing: DownloadAttachmentOperation.self),
                                message: error.errorDescription ?? "")
-                self?.finish(with: .failure(.underlying(error: error)))
+                self.finish(with: .failure(.underlying(error: error)))
             }
         }
     }
@@ -68,6 +70,14 @@ package final class DownloadAttachmentOperation: ChainedAsyncResultOperation<Dow
             return fallback
         }
         return last
+    }
+
+    static func attachmentOptions(for response: URLResponse) -> [AnyHashable: Any]? {
+        guard let mimeType = response.mimeType, let type = UTType(mimeType: mimeType),
+              type.conforms(to: .image) || type.conforms(to: .audiovisualContent) else {
+            return nil
+        }
+        return [UNNotificationAttachmentOptionsTypeHintKey: type.identifier]
     }
 
     private func updateAttactment(content: UNMutableNotificationContent,
@@ -84,7 +94,7 @@ package final class DownloadAttachmentOperation: ChainedAsyncResultOperation<Dow
         try FileManager.default.moveItem(at: urlName, to: tempFileUrl)
         let attachment = try UNNotificationAttachment(identifier: attachmentString,
                                                       url: tempFileUrl,
-                                                      options: nil)
+                                                      options: Self.attachmentOptions(for: response))
         content.attachments.append(attachment)
     }
     

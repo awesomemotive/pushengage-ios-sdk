@@ -28,9 +28,33 @@ final class IAMRepository {
         }
     }
     
+    static let maxStoredCampaignBytes = 1_000_000
+
+    static func storedSizeBytes(_ response: IAMMessageResponse) -> Int {
+        let encoder = JSONEncoder()
+        return response.htmlContent.utf8.count
+            + ((try? encoder.encode(response.actions))?.count ?? 0)
+            + (response.audience?.data.count ?? 0)
+            + (response.frequency.flatMap { try? encoder.encode($0) }?.count ?? 0)
+            + ((try? encoder.encode(response.trigger))?.count ?? 0)
+    }
+
+    private func droppingOversized(_ responses: [IAMMessageResponse]) -> [IAMMessageResponse] {
+        responses.filter { response in
+            let size = Self.storedSizeBytes(response)
+            guard size > Self.maxStoredCampaignBytes else { return true }
+            PELogger.error(
+                className: String(describing: IAMRepository.self),
+                message: "Dropping campaign \(response.id): stored size \(size) bytes exceeds \(Self.maxStoredCampaignBytes)"
+            )
+            return false
+        }
+    }
+
     /// Saves multiple messages from server responses
     /// - Parameter responses: Array of message responses from the server
     func saveMessages(_ responses: [IAMMessageResponse]) throws {
+        let responses = droppingOversized(responses)
         // Skip if empty to avoid unnecessary Core Data operations
         guard !responses.isEmpty else {
             PELogger.debug(
@@ -75,6 +99,7 @@ final class IAMRepository {
     /// frequency-capping state. An empty list purges all campaigns (used when
     /// iam_status is not active).
     func replaceAllMessages(_ responses: [IAMMessageResponse]) throws {
+        let responses = droppingOversized(responses)
         try coreDataManager.performBackgroundTask { context in
             let idsToKeep = responses.map { $0.id }
 
@@ -96,6 +121,21 @@ final class IAMRepository {
                 className: String(describing: IAMRepository.self),
                 message: "Full-replace complete: kept/updated \(idsToKeep.count) campaigns"
             )
+        }
+    }
+
+    /// Deletes every campaign, display record and analytics event.
+    func deleteAllData() throws {
+        try coreDataManager.performBackgroundTask { context in
+            for message in try context.fetch(IAMMessage.fetchRequest()) {
+                context.delete(message)
+            }
+            for record in try context.fetch(IAMDisplayRecord.fetchRequest()) {
+                context.delete(record)
+            }
+            for event in try context.fetch(IAMAnalyticsEvent.fetchRequest()) {
+                context.delete(event)
+            }
         }
     }
 

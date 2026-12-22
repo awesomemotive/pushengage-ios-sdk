@@ -30,6 +30,8 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
     private var initialLoad = true
     private var dismissTimer: Timer?
     private var analyticsManager = IAMAnalyticsManager.shared
+    var externalURLOpener: (URL) -> Void = { UIApplication.shared.open($0, options: [:], completionHandler: nil) }
+    var notificationPermissionRequester: () -> Void = { PushEngage.requestNotificationPermission { _, _ in } }
 
     /// Opacity of the black scrim behind the message, for every position.
     ///
@@ -39,6 +41,25 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
     /// non-zero because the scrim is still what receives the outside tap that
     /// `shouldDismissOnTap` acts on.
     static let backdropAlpha: CGFloat = 0.1
+
+    static let messageDataStore = WKWebsiteDataStore.nonPersistent()
+
+    static let contentBaseURL: URL = {
+        if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty,
+           let url = URL(string: "https://" + bundleId.lowercased()), url.host != nil {
+            return url
+        }
+        return URL(string: "https://local.content")!
+    }()
+
+    private var contentLoadPending = false
+
+    static let defaultRevealTimeout: TimeInterval = 0.8
+    private let revealTimeout: TimeInterval
+    private let contentBase: URL
+    private var revealTimer: Timer?
+    private var isContentRevealed = false
+    private var isClosing = false
 
     // MARK: - Helper Methods
     
@@ -59,8 +80,12 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
         return UIDevice.current.orientation.isLandscape
     }
     
-    init(message: IAMMessage) {
+    init(message: IAMMessage,
+         revealTimeout: TimeInterval = IAMViewController.defaultRevealTimeout,
+         contentBase: URL = IAMViewController.contentBaseURL) {
         self.message = message
+        self.revealTimeout = revealTimeout
+        self.contentBase = contentBase
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .overFullScreen
         modalTransitionStyle = .crossDissolve
@@ -80,8 +105,7 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
         setupConstraints()
         setupTapGesture()
         loadContent()
-        setupDismissTimer()
-        
+
         // Add notification observer for orientation changes
         NotificationCenter.default.addObserver(self, 
                                               selector: #selector(orientationDidChange), 
@@ -105,8 +129,7 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
             message: "View will disappear"
         )
         messageWillDismiss()
-        dismissTimer?.invalidate()
-        dismissTimer = nil
+        beginClosing()
     }
     
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -202,9 +225,10 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
         // Configure WebView with message handler
         let config = WKWebViewConfiguration()
         let userController = WKUserContentController()
-        // Page world, not a WKContentWorld: authored campaign HTML must reach PEBridge.
         userController.add(self, name: "pushengageHandler")
+        IAMWebViewUtil.sdkUserScripts().forEach(userController.addUserScript)
         config.userContentController = userController
+        config.websiteDataStore = Self.messageDataStore
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.suppressesIncrementalRendering = false
@@ -450,12 +474,46 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
         }
         
         let isFullScreen = IAMPosition(rawValue: message.position) == .full
-        webView.loadHTMLString(
-            IAMWebViewUtil.prepareHtmlContent(htmlContent, fillsViewport: isFullScreen),
-            baseURL: nil
-        )
+        let preparedHTML = IAMWebViewUtil.prepareHtmlContent(htmlContent, fillsViewport: isFullScreen)
+        IAMContentBaseBlocker.ruleList(forHost: contentBase.host ?? "") { [weak self] ruleList in
+            guard let self = self, !self.isClosing else { return }
+            if let ruleList = ruleList {
+                self.webView.configuration.userContentController.add(ruleList)
+            }
+            self.contentLoadPending = true
+            self.webView.loadHTMLString(preparedHTML, baseURL: self.contentBase)
+            self.startRevealTimer()
+        }
     }
-    
+
+    private func startRevealTimer() {
+        revealTimer = Timer.scheduledTimer(withTimeInterval: revealTimeout, repeats: false) { [weak self] _ in
+            guard let self = self, !self.isContentRevealed else { return }
+            self.recalculateContentHeight()
+            self.revealContent()
+        }
+    }
+
+    private func revealContent() {
+        guard !isClosing else { return }
+        revealTimer?.invalidate()
+        revealTimer = nil
+        UIView.animate(withDuration: 0.2) {
+            self.containerView.alpha = 1
+        }
+        guard !isContentRevealed else { return }
+        isContentRevealed = true
+        setupDismissTimer()
+    }
+
+    private func beginClosing() {
+        isClosing = true
+        revealTimer?.invalidate()
+        revealTimer = nil
+        dismissTimer?.invalidate()
+        dismissTimer = nil
+    }
+
     private func setupDismissTimer() {
         // Only set up timer if duration is greater than 0
         if message.displayDuration > 0 {
@@ -466,8 +524,7 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
     }
     
     @objc private func dismissMessage() {
-        dismissTimer?.invalidate()
-        dismissTimer = nil
+        beginClosing()
         detachBridge()
         messageDidDismiss()
         dismiss(animated: true)
@@ -541,7 +598,7 @@ class IAMViewController: UIViewController, IAMMessageDisplaying {
             dismissMessage()
             
         case .requestNotificationPermission:
-            PushEngage.requestNotificationPermission { _, _ in }
+            notificationPermissionRequester()
             dismissMessage()
             
         case .custom:
@@ -621,7 +678,7 @@ extension IAMViewController {
             resolved = httpsURL
         }
 
-        UIApplication.shared.open(resolved, options: [:], completionHandler: nil)
+        externalURLOpener(resolved)
         return true
     }
 
@@ -636,50 +693,69 @@ extension IAMViewController {
 // MARK: - WKNavigationDelegate
 extension IAMViewController: WKNavigationDelegate {
 
-    /// Blocks **all** in-place navigation, matching Android's `shouldOverrideUrlLoading`,
-    /// which returns `true` for every URL and routes real links to the external browser.
-    ///
-    /// Before this the IAM WebView had no navigation policy at all: an `<a href>` tap or a
-    /// JS redirect replaced the message content in place, and http(s) links loaded inside
-    /// the message rather than in the browser. The message is rendered with no address bar,
-    /// so in-place navigation lets authored HTML take the user somewhere arbitrary while
-    /// they still believe they are looking at the app — which is why Android blocks the
-    /// whole class rather than filtering by scheme.
-    ///
-    /// The initial `loadHTMLString` is allowed: it is the message itself, and it arrives as
-    /// `.other` with no http(s) URL to open.
+    /// Blocks in-place navigation of the message. Only a tapped http(s) link opens, in the
+    /// external browser. Embedded frames load in place.
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
-
-        // The message's own content load — not a navigation away from it.
-        if navigationAction.navigationType == .other,
-           url == nil || url?.absoluteString == "about:blank" {
-            decisionHandler(.allow)
-            return
+        let outcome = Self.navigationOutcome(type: navigationAction.navigationType,
+                                             url: url,
+                                             targetIsMainFrame: navigationAction.targetFrame?.isMainFrame,
+                                             contentLoadPending: contentLoadPending,
+                                             contentBase: contentBase)
+        if outcome == .allow, Self.isContentBase(url, base: contentBase) {
+            contentLoadPending = false
         }
-
-        decisionHandler(.cancel)
-
-        guard let url = url else { return }
-
-        // A relative href resolves against the nil baseURL and cannot be opened; treat it
-        // as blocked rather than sending the user to a dead address. (Android does the same
-        // for hrefs resolved against its dummy base host.)
-        guard let scheme = url.scheme, Self.isExternallyOpenableScheme(scheme) else {
+        switch outcome {
+        case .allow:
+            decisionHandler(.allow)
+        case .cancel:
+            decisionHandler(.cancel)
+            guard let url = url else { return }
             PELogger.debug(
                 className: String(describing: IAMViewController.self),
                 message: "WebView: blocked in-place navigation to \(url.absoluteString)"
             )
-            return
+        case .openExternally(let url):
+            decisionHandler(.cancel)
+            externalURLOpener(url)
+            PELogger.debug(
+                className: String(describing: IAMViewController.self),
+                message: "WebView: opened link in external browser: \(url.absoluteString)"
+            )
         }
+    }
 
-        UIApplication.shared.open(url, options: [:], completionHandler: nil)
-        PELogger.debug(
-            className: String(describing: IAMViewController.self),
-            message: "WebView: opened link in external browser: \(url.absoluteString)"
-        )
+    enum NavigationOutcome: Equatable {
+        case allow
+        case cancel
+        case openExternally(URL)
+    }
+
+    static func isContentBase(_ url: URL?, base: URL = contentBaseURL) -> Bool {
+        url?.host?.lowercased() == base.host?.lowercased()
+    }
+
+    static func navigationOutcome(type: WKNavigationType, url: URL?, targetIsMainFrame: Bool?,
+                                  contentLoadPending: Bool = false,
+                                  contentBase: URL = contentBaseURL) -> NavigationOutcome {
+        if type == .other, url == nil || url?.absoluteString == "about:blank" {
+            return .allow
+        }
+        if isContentBase(url, base: contentBase) {
+            let isInitialLoad = contentLoadPending && type == .other && targetIsMainFrame == true
+                && (url?.path.isEmpty ?? true || url?.path == "/") && url?.query == nil
+            return isInitialLoad ? .allow : .cancel
+        }
+        if targetIsMainFrame == false {
+            return .allow
+        }
+        guard type == .linkActivated,
+              let url = url, let scheme = url.scheme, isExternallyOpenableScheme(scheme) else {
+            return .cancel
+        }
+        return .openExternally(url)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -704,14 +780,14 @@ extension IAMViewController: WKScriptMessageHandler {
             className: String(describing: IAMViewController.self),
             message: "Bridge message \(message.name): \(message.body)"
         )
-        guard let body = message.body as? [String: Any] else { return }
+        guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
         
         if message.name == "pushengageHandler" {
             // Determine the type of message based on its contents
             
             // Height calculation message (has 'id' == 'contentHeight')
             if let id = body["id"] as? String, id == "contentHeight" {
-                if let height = body["height"] as? CGFloat {
+                if let height = body["height"] as? CGFloat, height.isFinite, height >= 0 {
                     // Cap to the space actually available on the CURRENT screen
                     // (safe area minus symmetric margins; center keeps its §3.2 cap).
                     let maxHeight = maxContentHeight()
@@ -759,9 +835,13 @@ extension IAMViewController: WKScriptMessageHandler {
                         }
                     }
 
-                    UIView.animate(withDuration: 0.2) {
-                        self.containerView.alpha = 1
-                    }
+                    revealContent()
+                } else {
+                    PELogger.debug(
+                        className: String(describing: IAMViewController.self),
+                        message: "Ignoring invalid content height: \(body["height"] ?? "nil")"
+                    )
+                    revealContent()
                 }
                 return
             }

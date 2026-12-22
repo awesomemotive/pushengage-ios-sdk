@@ -18,6 +18,10 @@ final class SubscriberServiceManager: SubscriberServiceType {
     private let datasourceProtocol: DataSourceType
     private let networkRouter: NetworkRouterType
     private var userDefault: UserDefaultsType
+    private let permissionUpdateLock = NSLock()
+    private var permissionUpdateGeneration = 0
+    private var isPermissionWriteInFlight = false
+    private var pendingPermissionStatus: Int?
     
     init(datasourceProtocol: DataSourceType,
          networkRouter: NetworkRouterType,
@@ -85,10 +89,11 @@ final class SubscriberServiceManager: SubscriberServiceType {
                 }
             case .failure(let error):
                 PELogger.error(className: String(describing: SubscriberServiceManager.self), message: error.errorDescription ?? "")
+                completionHandler?(false, error)
             }
         }
     }
-    
+
     func addSubscriber(completionHandler: ServiceCallBackObjects<AddSubscriberData>?) {
         let data = (object: datasourceProtocol.getSubscriptionData(),
                     params: queryParms)
@@ -433,6 +438,11 @@ final class SubscriberServiceManager: SubscriberServiceType {
     func update(dynamic segmentInfo: [Parameters],
                 completionHandler: SubscriberBoolCallBack?) {
         do {
+            // Host-supplied segments: an NaN or infinite duration would make
+            // JSONSerialization raise an uncatchable Objective-C exception.
+            guard JSONSerialization.isValidJSONObject(segmentInfo) else {
+                throw PEError.encodingFailed
+            }
             let data = try JSONSerialization.data(withJSONObject: segmentInfo, options: .prettyPrinted)
             let encodedSegment = try JSONDecoder().decode([Segment].self, from: data)
             var dynamicInfo = datasourceProtocol.getSubscriptionStatus()
@@ -690,19 +700,51 @@ extension SubscriberServiceManager {
     }
     
     func updateSettingPermission(status: PermissionStatus) {
-        let dispatchGroup = DispatchGroup()
-        dispatchGroup.enter()
-        self.syncSiteInfo(for: userDefault.siteKey ?? "") { _, _ in
-            dispatchGroup.leave()
-        }
-        _ = dispatchGroup.wait(timeout: DispatchTime.now() + NetworkConstants.requestTimeout)
         let permissionStatus = status == .granted ? 0 : 1
-        self.updateSubscriberStatus(status: permissionStatus) { [weak self] (_, error) in
-            if let error = error {
-                self?.retryFor404(error: error, completion: nil)
-            } else {
-                self?.updateSubsciberDeleteStatus()
+        permissionUpdateLock.lock()
+        permissionUpdateGeneration &+= 1
+        let generation = permissionUpdateGeneration
+        permissionUpdateLock.unlock()
+        self.syncSiteInfo(for: userDefault.siteKey ?? "") { [weak self] _, _ in
+            guard let self = self else { return }
+            self.permissionUpdateLock.lock()
+            guard generation == self.permissionUpdateGeneration else {
+                self.permissionUpdateLock.unlock()
+                return
             }
+            if self.isPermissionWriteInFlight {
+                self.pendingPermissionStatus = permissionStatus
+                self.permissionUpdateLock.unlock()
+                return
+            }
+            self.isPermissionWriteInFlight = true
+            self.permissionUpdateLock.unlock()
+            self.sendPermissionStatus(permissionStatus)
+        }
+    }
+
+    private func sendPermissionStatus(_ permissionStatus: Int) {
+        if permissionStatus == 0 && userDefault.isManuallyUnsubscribed {
+            finishPermissionWrite(error: nil)
+            return
+        }
+        updateSubscriberStatus(status: permissionStatus) { [weak self] (_, error) in
+            self?.finishPermissionWrite(error: error)
+        }
+    }
+
+    private func finishPermissionWrite(error: PEError?) {
+        permissionUpdateLock.lock()
+        let next = pendingPermissionStatus
+        pendingPermissionStatus = nil
+        if next == nil { isPermissionWriteInFlight = false }
+        permissionUpdateLock.unlock()
+        if let next = next {
+            sendPermissionStatus(next)
+        } else if let error = error {
+            retryFor404(error: error, completion: nil)
+        } else {
+            updateSubsciberDeleteStatus()
         }
     }
     

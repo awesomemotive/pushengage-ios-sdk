@@ -37,6 +37,38 @@ struct IAMEnvelope<T: Decodable>: Decodable {
     }
 }
 
+struct IAMCampaignList: Decodable {
+    let campaigns: [IAMMessageResponse]
+
+    private struct CampaignID: Decodable {
+        let id: String?
+    }
+
+    private struct Skip: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var campaigns: [IAMMessageResponse] = []
+        while !container.isAtEnd {
+            let index = container.currentIndex
+            do {
+                campaigns.append(try container.decode(IAMMessageResponse.self))
+            } catch {
+                let id = (try? container.decode(CampaignID.self))?.id
+                if container.currentIndex == index { _ = try? container.decode(Skip.self) }
+                PELogger.error(
+                    className: String(describing: IAMCampaignList.self),
+                    message: "Skipped malformed campaign \(id ?? "without id"): \(error)"
+                )
+                if container.currentIndex == index { break }
+            }
+        }
+        self.campaigns = campaigns
+    }
+}
+
 /// Response of GET {base}/iam/campaigns/metadata?site_key=X (contract §2.1):
 /// a cheap discovery + gate document — version drives whether campaigns are
 /// re-fetched, iam_status gates display, and the api hosts tell the SDK where

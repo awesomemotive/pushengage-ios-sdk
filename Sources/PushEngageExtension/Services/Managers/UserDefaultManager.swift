@@ -71,6 +71,11 @@ package class UserDefaultManager: UserDefaultsType {
         }
     }
 
+    package func removeSubscriberHash() {
+        userDefaultSharedContainer?[.subscriberHash] = ""
+        clearSubscriberFields()
+    }
+
     package var notificationPermissionState: PermissionStatus {
         get {
             let rawValue = userDefaultSharedContainer?[.permissionState] ?? "notYetRequested"
@@ -247,6 +252,10 @@ package class UserDefaultManager: UserDefaultsType {
             PELogger.error(className: String(describing: UserDefaultManager.self),
                            message: PEError.parsingError.errorDescription ?? "")
         }
+    }
+
+    package func removeObject(for key: String) {
+        userDefaultSharedContainer?.removeObject(forKey: key)
     }
 
     package func getObject<T: Codable>(for typeof: T.Type, key: String) -> T? {

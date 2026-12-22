@@ -361,6 +361,10 @@ final class PEManager: PEManagerType {
         if userDefaultsService.notificationPermissionState == .granted,
             userDefaultsService.isSubscriberDeleted,
             !userDefaultsService.isManuallyUnsubscribed {
+            if !userDefaultsService.subscriberHash.isEmpty {
+                subscriberService.updateSettingPermission(status: status)
+                return
+            }
             subscriberService.retryAddSubscriberProcess { error in
                 if error != nil {
                     PELogger.error(className: String(describing: PEManager.self),
@@ -460,8 +464,24 @@ final class PEManager: PEManagerType {
         return userDefaultsService.appId
     }
     
+    var inAppSiteReset: () -> Void = { IAMController.shared.resetForAppIdChange() }
+    var inAppAppOpenOrSync: () -> Void = { IAMController.shared.handleAppOpenOrSync() }
+
     func setAppId(key: String) {
+        let newKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previousKey = (userDefaultsService.siteKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let appIdChanged = !previousKey.isEmpty && !newKey.isEmpty && previousKey != newKey
+
+        if appIdChanged {
+            unsubscribeFromPreviousSite()
+        }
         userDefaultsService.siteKey = key
+        if appIdChanged {
+            clearPreviousSiteData()
+            PELogger.info(className: String(describing: PEManager.self),
+                          message: "App ID changed: the previous site's subscriber was unsubscribed there "
+                              + "and its data cleared on this device.")
+        }
 
         // IAM needs only the App ID (site_key) to fetch campaigns — not a push
         // subscription — so configure and kick the IAM sync here, decoupled
@@ -472,7 +492,55 @@ final class PEManager: PEManagerType {
         // active, where the didBecomeActive observer can never fire — this runs
         // app-open (sync + auto-trigger display) directly in that case, and
         // plain-syncs otherwise (the observer handles display moments later).
-        IAMController.shared.handleAppOpenOrSync()
+        inAppAppOpenOrSync()
+
+        if appIdChanged {
+            registerOnNewSiteIfPossible()
+        }
+    }
+
+    private func unsubscribeFromPreviousSite() {
+        guard !userDefaultsService.subscriberHash.isEmpty, !userDefaultsService.isSubscriberDeleted else { return }
+        subscriberService.updateSubscriberStatus(status: 1) { response, error in
+            if !response {
+                PELogger.error(className: String(describing: PEManager.self),
+                               message: "Unsubscribing the previous App ID's subscriber failed: "
+                                   + (error?.errorDescription ?? "unknown error"))
+            }
+        }
+    }
+
+    private func clearPreviousSiteData() {
+        // Not `subscriberHash = ""`: that write is ignored once a hash is stored, which left
+        // the previous site's subscriber on the device after an App ID change.
+        userDefaultsService.removeSubscriberHash()
+        userDefaultsService.removeObject(for: UserDefaultConstant.pushEngageSyncApi)
+        userDefaultsService.isSubscriberDeleted = false
+        userDefaultsService.isManuallyUnsubscribed = false
+        userDefaultsService.istriedFirstTime = false
+        userDefaultsService.lastSmartSubscribeDate = nil
+        userDefaultsService.clearSubscriberFields()
+        inAppSiteReset()
+    }
+
+    private func registerOnNewSiteIfPossible() {
+        guard !userDefaultsService.deviceToken.isEmpty,
+              userDefaultsService.notificationPermissionState == .granted else { return }
+        subscriberService.retryAddSubscriberProcess { [weak self] error in
+            if let error = error {
+                PELogger.error(className: String(describing: PEManager.self),
+                               message: "Registering with the new App ID failed: \(error.errorDescription ?? "")")
+                return
+            }
+            guard let self = self, !self.userDefaultsService.subscriberHash.isEmpty else { return }
+            self.subscriberService.updateSubscriberStatus(status: 0) { response, error in
+                if !response {
+                    PELogger.error(className: String(describing: PEManager.self),
+                                   message: "Marking the subscriber active on the new App ID failed: "
+                                       + (error?.errorDescription ?? "unknown error"))
+                }
+            }
+        }
     }
 
     func handleNotificationPermission(completion: @escaping (_ response: Bool, _ error: Error?) -> Void) {
@@ -510,9 +578,17 @@ final class PEManager: PEManagerType {
         IAMController.shared.handleAppOpenOrSync()
     }
     
+    static func webLink(from candidate: String) -> String? {
+        let lowercased = candidate.lowercased()
+        for scheme in [NetworkConstants.https, NetworkConstants.http] where lowercased.hasPrefix(scheme) {
+            return scheme + candidate.dropFirst(scheme.count)
+        }
+        return nil
+    }
+
     func onClickRedirect(to launchURL: String?) {
-        if let url = launchURL, url.starts(with: NetworkConstants.https) || url.starts(with: NetworkConstants.http) {
-            let url = URL(string: url)
+        if let launchURL = launchURL, let link = Self.webLink(from: launchURL) {
+            let url = URL(string: link)
             if #available(iOS 10.0, *) {
                 Utility.inAppPermissionStatus ? Utility.loadWKWebView(with: url)
                     : Utility.loadWithSafari(url: url)
@@ -1022,6 +1098,16 @@ extension PEManager {
     }
     
     public func receivedNotification(with userInfo: [AnyHashable: Any], isOpened: Bool) {
+        receivedNotification(with: userInfo, isOpened: isOpened, actionIdentifier: nil)
+    }
+
+    /// `actionIdentifier` is the tapped `UNNotificationResponse.actionIdentifier`: the default
+    /// action for a tap on the notification itself, or a button's identifier. It decides the
+    /// tap's `actionType`, and it is also added to `additionalData` as `actionSelected`, which
+    /// is documented and kept for existing apps.
+    func receivedNotification(with payload: [AnyHashable: Any], isOpened: Bool,
+                              actionIdentifier: String?) {
+        let userInfo = actionIdentifier.map { Self.addingActionSelected($0, to: payload) } ?? payload
         guard Utility.isPEPayload(userInfo: userInfo) else {
             PELogger.debug(className: String(describing: PEManager.self),
                            message: "Notification is not pushengage payload")
@@ -1037,16 +1123,26 @@ extension PEManager {
                 return
             }
             lastNonActiveNotificationReceivedId = newNotifyId
-            var type: ActionType = .opened
-            if userInfo[userInfo: PayloadConstants
-                            .custom]?[userInfo: PayloadConstants
-                                        .additionalData]?[string: PayloadConstants.actionSelected] != nil {
-                type = .taken
-            }
-            handleNotificationOpened(userInfo, with: type)
+            // Only a button is .taken; a tap on the notification itself is .opened, as on Android.
+            let isButton = actionIdentifier.map { $0 != UNNotificationDefaultActionIdentifier } ?? false
+            handleNotificationOpened(userInfo, actionIdentifier: actionIdentifier,
+                                     with: isButton ? .taken : .opened)
         }
     }
     
+    /// The payload with `pe.ad.actionSelected` set to the tapped action, creating `pe.ad` when
+    /// the sender sent none. A payload without `pe` is returned unchanged.
+    static func addingActionSelected(_ actionIdentifier: String,
+                                     to payload: [AnyHashable: Any]) -> [AnyHashable: Any] {
+        guard var custom = payload[PayloadConstants.custom] as? [String: Any] else { return payload }
+        var additionalData = custom[PayloadConstants.additionalData] as? [String: Any] ?? [:]
+        additionalData[PayloadConstants.actionSelected] = actionIdentifier
+        custom[PayloadConstants.additionalData] = additionalData
+        var result = payload
+        result[PayloadConstants.custom] = custom
+        return result
+    }
+
     public func handleWillPresentNotificationInForeground(with payLoad: [AnyHashable: Any],
                                                          completionHandler: @escaping PENotificationDisplayNotification) {
         if !Utility.isPEPayload(userInfo: payLoad) ||
@@ -1082,7 +1178,8 @@ extension PEManager {
         return unprocessedNotification ?? []
     }
     
-    private func handleNotificationOpened(_ customDict: [AnyHashable: Any], with actionType: ActionType) {
+    private func handleNotificationOpened(_ customDict: [AnyHashable: Any], actionIdentifier: String?,
+                                          with actionType: ActionType) {
         let custom = customDict[userInfo: PayloadConstants.custom] as? [String: Any]
         let notifId = custom?[string: PayloadConstants.tag] ?? ""
         let appState = application?.applicationState == .active
@@ -1092,10 +1189,7 @@ extension PEManager {
         
         self.lastNotificationPayload = customDict
 
-        var actionId: String?
-        if actionType == .taken {
-             actionId = (custom?[userInfo: PayloadConstants.additionalData] as? [String: Any])?[string: PayloadConstants.actionSelected]
-        }
+        var actionId = actionIdentifier
 
         // The link of what was tapped, and whether the SDK opened it, for the open handler.
         var url: String?
@@ -1119,20 +1213,20 @@ extension PEManager {
 
         let notification = PENotification(userInfo: lastNotificationPayload ?? [:])
 
-        if autoHandleDeeplinkURL(), (notification.isSponsored == 0), let link = actionId, link.starts(with: NetworkConstants.https) || link.starts(with: NetworkConstants.http) {
+        if autoHandleDeeplinkURL(), (notification.isSponsored == 0), let link = actionId, Self.webLink(from: link) != nil {
             self.openLink(link)
             actionId = nil
             urlOpenedBySdk = true
         }
 
-        self.handleNotificationAction(for: actionType, actionId: actionId,
+        self.handleNotificationAction(for: actionType, actionId: actionId, tappedActionId: actionIdentifier,
                                       url: url, urlOpenedBySdk: urlOpenedBySdk)
     }
 
     private func handleDeepLinkOrLaunchURL(_ urlToHandle: String?) -> String? {
         let notification = PENotification(userInfo: lastNotificationPayload ?? [:])
 
-        if autoHandleDeeplinkURL(), (notification.isSponsored == 0), let url = urlToHandle, url.starts(with: NetworkConstants.https) || url.starts(with: NetworkConstants.http) {
+        if autoHandleDeeplinkURL(), (notification.isSponsored == 0), let url = urlToHandle, Self.webLink(from: url) != nil {
             self.openLink(url)
             return nil
         } else {
@@ -1140,12 +1234,18 @@ extension PEManager {
         }
     }
         
+    /// `tappedActionId` is the tap's own action identifier. The button is matched on it, not on
+    /// `actionId`: that is the link for a body tap and nil once the SDK opened a link, so a body
+    /// tap could match a button whose ID equals its link, and a web-link button opened by the SDK
+    /// was counted as a body click.
      private func handleNotificationAction(for actionType: ActionType, actionId: String?,
+                                           tappedActionId: String?,
                                            url: String?, urlOpenedBySdk: Bool) {
         var clickedButton: String?
         let notification = PENotification(userInfo: lastNotificationPayload ?? [:])
-        if let buttons = notification.actionButtons,
-           let id = actionId,
+        if actionType == .taken,
+           let buttons = notification.actionButtons,
+           let id = tappedActionId,
            notification.isSponsored == 0 {
             for (index, button) in buttons.enumerated()
                 where button.id == id {
@@ -1208,16 +1308,8 @@ extension PEManager {
             return
         }
         
-        var parseuserInfo =  response.notification.request.content.userInfo
-        if  parseuserInfo[userInfo: PayloadConstants.custom]?[userInfo: PayloadConstants.additionalData] != nil {
-            parseuserInfo[userInfo: PayloadConstants.custom]?[userInfo: PayloadConstants.additionalData]?
-                .updateValue(response.actionIdentifier, forKey: PayloadConstants.actionSelected)
-        } else {
-            let identifier = [PayloadConstants.actionSelected: response.actionIdentifier]
-            parseuserInfo[userInfo: PayloadConstants.custom]?
-            .updateValue(identifier, forKey: PayloadConstants.additionalData)
-        }
-       self.receivedNotification(with: parseuserInfo, isOpened: true)
+        self.receivedNotification(with: response.notification.request.content.userInfo, isOpened: true,
+                                  actionIdentifier: response.actionIdentifier)
     }
 }
 

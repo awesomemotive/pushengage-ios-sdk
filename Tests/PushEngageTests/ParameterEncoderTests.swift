@@ -77,6 +77,19 @@ final class ParameterEncoderTests: XCTestCase {
 
     // MARK: - JSONParameterEncoder — Parameters (dictionary) overload
 
+    func test_jsonEncoder_dictionaryWithNonFiniteNumber_throwsInsteadOfCrashing() {
+        // Without the isValidJSONObject guard these raise an uncatchable
+        // NSInvalidArgumentException and the test process aborts.
+        for bad in [Double.nan, Double.infinity, -Double.infinity] {
+            var request = URLRequest(url: URL(string: "https://example.test/api")!)
+            XCTAssertThrowsError(try JSONParameterEncoder.encode(urlRequest: &request,
+                                                                 for: ["price": bad])) { error in
+                if case PEError.encodingFailed = error {} else { XCTFail("Expected encodingFailed, got \(error)") }
+            }
+            XCTAssertNil(request.httpBody)
+        }
+    }
+
     func test_jsonEncoder_dictionary_setsHTTPBody() throws {
         var request = URLRequest(url: URL(string: "https://example.test/api")!)
         let params: Parameters = ["name": "Alice", "age": 30]
