@@ -297,16 +297,18 @@ final class IAMSyncManagerTests: XCTestCase {
     // MARK: - Full-replace persistence (§2.2)
 
     func testFullReplacePreservesDisplayHistoryOfSurvivingCampaigns() throws {
-        try repository.replaceAllMessages([campaign(id: "survivor"), campaign(id: "doomed")])
-        let survivor = try XCTUnwrap(repository.fetchMessage(withId: "survivor"))
+        let survivorId = "survivor-\(UUID().uuidString)"
+        let doomedId = "doomed-\(UUID().uuidString)"
+        try repository.replaceAllMessages([campaign(id: survivorId), campaign(id: doomedId)])
+        let survivor = try XCTUnwrap(repository.fetchMessage(withId: survivorId))
         try repository.recordDisplay(for: survivor)
 
-        try repository.replaceAllMessages([campaign(id: "survivor")])
+        try repository.replaceAllMessages([campaign(id: survivorId)])
 
-        let after = try XCTUnwrap(repository.fetchMessage(withId: "survivor"))
+        let after = try XCTUnwrap(repository.fetchMessage(withId: survivorId))
         let records = after.displayRecords as? Set<IAMDisplayRecord> ?? []
         XCTAssertEqual(records.count, 1, "surviving campaigns keep their frequency-capping history")
-        XCTAssertNil(try repository.fetchMessage(withId: "doomed"))
+        XCTAssertNil(try repository.fetchMessage(withId: doomedId))
     }
 
     // MARK: - Database summary (internal diagnostics)
@@ -596,5 +598,63 @@ final class IAMSyncManagerTests: XCTestCase {
                        "request_notification_permission")
         XCTAssertEqual(IAMActionType.dismiss.rawValue, "dismiss")
         XCTAssertEqual(IAMActionType.custom.rawValue, "custom")
+    }
+
+    // MARK: - App ID change
+
+    func testResetSiteStateClearsTheStoredVersionStatusHostsAndSyncTime() throws {
+        configuration.siteKey = "k"
+        network.syncResult = .success(IAMCampaignSyncResult(
+            status: .active,
+            version: "v-1",
+            campaigns: [],
+            campaignsHost: nil,
+            analyticsHost: "https://analytics.example.com/p/v1/"
+        ))
+        XCTAssertNil(syncOnce())
+        prefs.iamMetadataFetchedAt = 123
+
+        manager.resetSiteState()
+
+        XCTAssertEqual(prefs.iamVersion, "")
+        XCTAssertEqual(prefs.iamStatus, "")
+        XCTAssertEqual(prefs.iamAnalyticsUrl, "")
+        XCTAssertEqual(prefs.iamMetadataFetchedAt, 0)
+        let callsBefore = network.syncCalls.count
+        XCTAssertNil(syncOnce())
+        XCTAssertEqual(network.syncCalls.count, callsBefore + 1,
+                       "a sync right after the reset must reach the server, not be coalesced")
+        XCTAssertNil(network.syncCalls.last?.storedVersion.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    func testSyncStartedForThePreviousAppIdIsDroppedAndTheNewAppIdIsSynced() throws {
+        configuration.siteKey = "app-A"
+        network.deferSyncCompletions = true
+        network.syncResult = .success(IAMCampaignSyncResult(
+            status: .active, version: "v-A", campaigns: [campaign(id: "from-A")],
+            campaignsHost: nil, analyticsHost: nil
+        ))
+        var finished = false
+        manager.syncMessages { _ in finished = true }
+        XCTAssertEqual(network.syncCalls.map(\.siteKey), ["app-A"])
+
+        configuration.siteKey = "app-B"
+        manager.resetSiteState()
+        network.releaseHeldSyncCompletions()
+
+        XCTAssertEqual(network.syncCalls.map(\.siteKey), ["app-A", "app-B"])
+        XCTAssertEqual(try storedMessageIds(), [], "the previous site's campaigns must not be stored")
+        XCTAssertNotEqual(prefs.iamVersion, "v-A")
+        XCTAssertFalse(finished, "the caller waits for the new App ID's answer")
+
+        network.syncResult = .success(IAMCampaignSyncResult(
+            status: .active, version: "v-B", campaigns: [campaign(id: "from-B")],
+            campaignsHost: nil, analyticsHost: nil
+        ))
+        network.releaseHeldSyncCompletions()
+
+        XCTAssertTrue(finished)
+        XCTAssertEqual(try storedMessageIds(), ["from-B"])
+        XCTAssertEqual(prefs.iamVersion, "v-B")
     }
 }

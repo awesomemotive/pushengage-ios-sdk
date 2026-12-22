@@ -10,9 +10,15 @@ import Foundation
 package protocol UserDefaultsType {
     func save<T: Codable>(object: T, for key: String)
     func getObject<T: Codable>(for typeof: T.Type, key: String) -> T?
+    func removeObject(for key: String)
     func setsponseredID(id: String)
     var deviceToken: String { get set }
+    /// Setting this to an empty string is ignored once a hash is stored, so a failed
+    /// response cannot wipe it. Use `removeSubscriberHash()` to clear it on purpose.
     var subscriberHash: String { get set }
+    /// Removes the stored subscriber hash, for when the device's subscriber no longer
+    /// belongs to the configured site (an App ID change).
+    func removeSubscriberHash()
     var notificationPermissionState: PermissionStatus { get set }
     var appId: Int? { get }
     var badgeCount: Int? { get set }

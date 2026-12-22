@@ -308,6 +308,26 @@ import UserNotifications
     func clearQueue(completion: @escaping () -> Void) {
         queueManager.clearQueue(completion: completion)
     }
+
+    /// Drops everything stored for the previous App ID: queued and delayed
+    /// messages, campaigns, display history, analytics, sync state and the
+    /// subscriber snapshot used for targeting.
+    func resetForAppIdChange() {
+        queueManager.clearQueue()
+        triggerDelayScheduler.clear()
+        stateManager.clearAllStates()
+        IAMOfflineQueue.shared.clearQueue()
+        syncManager.resetSiteState()
+        rulesEngine.clearSubscriberState()
+        do {
+            try repository.deleteAllData()
+        } catch {
+            PELogger.error(
+                className: String(describing: IAMController.self),
+                message: "Clearing the previous App ID's in-app data failed: \(error.localizedDescription)"
+            )
+        }
+    }
     
     /// Syncs messages with the server
     /// - Parameter completion: Completion handler called when sync is complete

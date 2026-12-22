@@ -45,13 +45,17 @@ struct PENetworkURLs {
         userDefaults.getObject(for: SyncAPIData.self, key: UserDefaultConstant.pushEngageSyncApi)
     }
 
+    private static func validHost(_ candidate: String?) -> String? {
+        PEServerHost.usable(candidate)
+    }
+
     static func backendCdnBaseURL(_ userDefaults: UserDefaultsType = PECoreServices.getUserDefaults()) -> String {
         let syncapiObject = syncAPIData(userDefaults)
         switch userDefaults.environment {
         case .staging:
-            return syncapiObject?.api?.backendCloud ?? stagingBackendCdnURL
+            return validHost(syncapiObject?.api?.backendCloud) ?? stagingBackendCdnURL
         case .production:
-            return syncapiObject?.api?.backendCloud ?? productionBackendCdnURL
+            return validHost(syncapiObject?.api?.backendCloud) ?? productionBackendCdnURL
         }
     }
 
@@ -59,9 +63,9 @@ struct PENetworkURLs {
         let syncapiObject = syncAPIData(userDefaults)
         switch userDefaults.environment {
         case .staging:
-            return syncapiObject?.api?.backend ?? stagingBackendURL
+            return validHost(syncapiObject?.api?.backend) ?? stagingBackendURL
         case .production:
-            return syncapiObject?.api?.backend ?? productionBackendURL
+            return validHost(syncapiObject?.api?.backend) ?? productionBackendURL
         }
     }
 
@@ -69,9 +73,9 @@ struct PENetworkURLs {
         let syncapiObject = syncAPIData(userDefaults)
         switch userDefaults.environment {
         case .staging:
-            return syncapiObject?.api?.analytics ?? stagingNotifAnalyticURL
+            return validHost(syncapiObject?.api?.analytics) ?? stagingNotifAnalyticURL
         case .production:
-            return syncapiObject?.api?.analytics ?? productionNotifyAnalyticURL
+            return validHost(syncapiObject?.api?.analytics) ?? productionNotifyAnalyticURL
         }
     }
 
@@ -79,9 +83,9 @@ struct PENetworkURLs {
         let syncapiObject = syncAPIData(userDefaults)
         switch userDefaults.environment {
         case .staging:
-            return syncapiObject?.api?.trigger ?? stagingTriggerURL
+            return validHost(syncapiObject?.api?.trigger) ?? stagingTriggerURL
         case .production:
-            return syncapiObject?.api?.trigger ?? productionTriggerURL
+            return validHost(syncapiObject?.api?.trigger) ?? productionTriggerURL
         }
     }
 
@@ -89,9 +93,25 @@ struct PENetworkURLs {
         let syncapiObject = syncAPIData(userDefaults)
         switch userDefaults.environment {
         case .staging:
-            return syncapiObject?.api?.log ?? stagingLoggerURL
+            return validHost(syncapiObject?.api?.log) ?? stagingLoggerURL
         case .production:
-            return syncapiObject?.api?.log ?? productionLoggingURL
+            return validHost(syncapiObject?.api?.log) ?? productionLoggingURL
         }
+    }
+}
+
+/// A server-supplied base URL is used only when it is https with a host and
+/// carries no query or fragment.
+package enum PEServerHost {
+    package static func usable(_ candidate: String?) -> String? {
+        guard let candidate = candidate,
+              let components = URLComponents(string: candidate),
+              components.scheme?.lowercased() == "https",
+              let host = components.host, !host.isEmpty,
+              components.percentEncodedQuery == nil,
+              components.percentEncodedFragment == nil else {
+            return nil
+        }
+        return candidate
     }
 }

@@ -208,4 +208,33 @@ final class IAMControllerTests: XCTestCase {
             XCTAssertEqual(message.trigger.type, "custom")
         }
     }
+
+    // MARK: - App ID change
+
+    func testResetForAppIdChangeDropsThePreviousSitesCampaignsHistoryAndSyncState() throws {
+        try repository.replaceAllMessages([campaign(id: "old-site")])
+        let stored = try XCTUnwrap(repository.fetchMessage(withId: "old-site"))
+        try repository.recordDisplay(for: stored)
+        try repository.recordAnalyticsEvent(type: .impression, messageId: "old-site")
+        let previousVersion = IAMPrefs.shared.iamVersion
+        let previousStatus = IAMPrefs.shared.iamStatus
+        IAMPrefs.shared.iamVersion = "v-old"
+        IAMPrefs.shared.iamStatus = "active"
+        defer {
+            IAMPrefs.shared.iamVersion = previousVersion
+            IAMPrefs.shared.iamStatus = previousStatus
+        }
+
+        controller.resetForAppIdChange()
+
+        let deadline = Date().addingTimeInterval(2)
+        while (try repository.fetchAllMessages()).isEmpty == false, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(try repository.fetchAllMessages().count, 0)
+        XCTAssertEqual(try IAMCoreDataManager.shared.executeFetchRequest(IAMDisplayRecord.fetchRequest()).count, 0)
+        XCTAssertEqual(try repository.unsyncedAnalyticsEventCount(), 0)
+        XCTAssertEqual(IAMPrefs.shared.iamVersion, "")
+        XCTAssertEqual(IAMPrefs.shared.iamStatus, "")
+    }
 }

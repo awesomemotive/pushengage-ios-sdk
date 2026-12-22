@@ -61,6 +61,14 @@ final class MockUserDefaultsService: UserDefaultsType {
         subscriberFieldsCacheTimestamp = nil
     }
 
+    private(set) var removeSubscriberHashCallCount = 0
+
+    func removeSubscriberHash() {
+        removeSubscriberHashCallCount += 1
+        subscriberHash = ""
+        clearSubscriberFields()
+    }
+
     func _setSubscriberFieldsCacheTimestamp(_ value: Date?) { subscriberFieldsCacheTimestamp = value }
 
     // Test-only setters for read-only protocol properties
@@ -81,6 +89,10 @@ final class MockUserDefaultsService: UserDefaultsType {
         lastSaveKey = key
         lastSavedObject = object
         codableStore[key] = object
+    }
+
+    func removeObject(for key: String) {
+        codableStore.removeValue(forKey: key)
     }
 
     func getObject<T: Codable>(for typeof: T.Type, key: String) -> T? {

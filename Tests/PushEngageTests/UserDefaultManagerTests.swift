@@ -169,6 +169,24 @@ final class UserDefaultManagerTests: XCTestCase {
         XCTAssertEqual(retrieved, box)
     }
 
+    func test_removeObject_deletesTheStoredValue() {
+        sut.save(object: Box(value: 1, label: "x"), for: "boxKey")
+        sut.removeObject(for: "boxKey")
+        XCTAssertNil(sut.getObject(for: Box.self, key: "boxKey"))
+    }
+
+    func test_removingTheSiteSync_resetsTheValuesDerivedFromIt() {
+        sut.save(object: SyncAPIData(siteID: 7, siteStatus: "active", isDeleteSubscriberOnDisable: true),
+                 for: UserDefaultConstant.pushEngageSyncApi)
+        XCTAssertEqual(sut.appId, 7)
+
+        sut.removeObject(for: UserDefaultConstant.pushEngageSyncApi)
+
+        XCTAssertNil(sut.appId)
+        XCTAssertNil(sut.isDeleteSubscriberOnDisable)
+        XCTAssertNotEqual(sut.siteStatus, "active")
+    }
+
     func test_getObject_returnsNilForMissingKey() {
         XCTAssertNil(sut.getObject(for: Box.self, key: "absent-key"))
     }

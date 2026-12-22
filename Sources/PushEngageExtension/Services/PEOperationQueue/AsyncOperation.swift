@@ -54,6 +54,10 @@ open class AsyncOperation: Operation, @unchecked Sendable {
 
         isFinished = false
         isExecuting = true
+        guard !isCancelled else {
+            finish()
+            return
+        }
         main()
     }
 
@@ -64,6 +68,7 @@ open class AsyncOperation: Operation, @unchecked Sendable {
     }
 
     open func finish() {
+        guard !isFinished else { return }
         isExecuting = false
         isFinished = true
     }

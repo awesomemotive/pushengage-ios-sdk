@@ -300,6 +300,23 @@ final class IAMSyncManager: IAMNetworkStateObserver {
                                      storedVersion: prefs.iamVersion) { [weak self] result in
             guard let self = self else { return }
 
+            guard self.configuration.siteKey == siteKey else {
+                self.syncStateLock.lock()
+                self.isFetchingCampaigns = false
+                let joined = self.pendingMessageSyncCompletions
+                self.pendingMessageSyncCompletions.removeAll()
+                self.syncStateLock.unlock()
+                PELogger.debug(
+                    className: String(describing: IAMSyncManager.self),
+                    message: "IAM sync result dropped: the App ID changed while it was in flight"
+                )
+                self.syncMessages { outcome in
+                    completion(outcome)
+                    joined.forEach { $0(outcome) }
+                }
+                return
+            }
+
             let outcome: IAMSyncError?
             switch result {
             case .success(let syncResult):
@@ -588,6 +605,24 @@ final class IAMSyncManager: IAMNetworkStateObserver {
         completion(nil)
     }
     
+    /// Forgets the previous site's campaign version, status, analytics host and
+    /// sync times, so the next sync fetches the current App ID's campaigns.
+    func resetSiteState() {
+        syncStateLock.lock()
+        lastMessageSyncTime = nil
+        lastAnalyticsSyncTime = nil
+        lastTriggerSyncTime = nil
+        syncStateLock.unlock()
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "com.pushengage.iam.lastMessageSyncTime")
+        defaults.removeObject(forKey: "com.pushengage.iam.lastAnalyticsSyncTime")
+        defaults.removeObject(forKey: "com.pushengage.iam.lastTriggerSyncTime")
+        prefs.iamVersion = ""
+        prefs.iamStatus = ""
+        prefs.iamAnalyticsUrl = ""
+        prefs.iamMetadataFetchedAt = 0
+    }
+
     /// Forces a sync
     func forceSync() {
         // Reset last sync times

@@ -524,13 +524,8 @@ final class PEManagerTests: XCTestCase {
     func test_setNotificationOpenHandler_flushesQueuedNotifications() {
         // Use the internal receivedNotification API to enqueue a tap result
         // BEFORE installing the handler. After install, it must replay.
-        var openInfo = Fixtures.basicAlertPayload
-        // Mark as "opened action taken" to take the .taken branch
-        var pe = openInfo["pe"] as! [String: Any]
-        pe["ad"] = ["actionSelected": "default-action"]
-        openInfo["pe"] = pe
-
-        sut.receivedNotification(with: openInfo, isOpened: true)
+        sut.receivedNotification(with: Fixtures.basicAlertPayload, isOpened: true,
+                                 actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier")
 
         // No handler yet → notification should be queued (no crash, no fire).
         var fired: PENotificationOpenResult?
@@ -545,28 +540,18 @@ final class PEManagerTests: XCTestCase {
 
     // MARK: - Tap result: url and urlOpenedBySdk
 
-    /// A tap as `processiOS10Open` hands it on: the action identifier in `pe.ad.actionSelected`.
-    private func tap(_ payload: [AnyHashable: Any], action: String) -> [AnyHashable: Any] {
-        var info = payload
-        var pe = info["pe"] as! [String: Any]
-        var ad = pe["ad"] as? [String: Any] ?? [:]
-        ad["actionSelected"] = action
-        pe["ad"] = ad
-        info["pe"] = pe
-        return info
-    }
-
-    private func openResult(for info: [AnyHashable: Any]) -> PENotificationOpenResult? {
+    /// A tap as `processiOS10Open` hands it on: the payload and the response's action identifier.
+    private func openResult(for payload: [AnyHashable: Any], action: String) -> PENotificationOpenResult? {
         var captured: PENotificationOpenResult?
         sut.setNotificationOpenHandler { captured = $0 }
-        sut.receivedNotification(with: info, isOpened: true)
+        sut.receivedNotification(with: payload, isOpened: true, actionIdentifier: action)
         return captured
     }
 
     private let bodyTap = "com.apple.UNNotificationDefaultActionIdentifier"
 
     func test_bodyTap_appOpensLink_givesUrlNotOpenedBySdk() {
-        let result = openResult(for: tap(Fixtures.basicAlertPayload, action: bodyTap))
+        let result = openResult(for: Fixtures.basicAlertPayload, action: bodyTap)
         XCTAssertEqual(result?.notificationAction.url, "https://example.com/article/123")
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, false)
         XCTAssertEqual(result?.notificationAction.actionID, "https://example.com/article/123",
@@ -574,7 +559,7 @@ final class PEManagerTests: XCTestCase {
     }
 
     func test_bodyTap_withDeepLink_givesTheDeepLink() {
-        let result = openResult(for: tap(Fixtures.deepLinkPayload, action: bodyTap))
+        let result = openResult(for: Fixtures.deepLinkPayload, action: bodyTap)
         XCTAssertEqual(result?.notificationAction.url, "myapp://detail/123")
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, false)
     }
@@ -583,7 +568,7 @@ final class PEManagerTests: XCTestCase {
         var opened: [String?] = []
         sut.autoHandleDeeplinkURL = { true }
         sut.openLink = { opened.append($0) }
-        let result = openResult(for: tap(Fixtures.basicAlertPayload, action: bodyTap))
+        let result = openResult(for: Fixtures.basicAlertPayload, action: bodyTap)
         XCTAssertEqual(opened, ["https://example.com/article/123"])
         XCTAssertEqual(result?.notificationAction.url, "https://example.com/article/123")
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, true)
@@ -595,7 +580,7 @@ final class PEManagerTests: XCTestCase {
         var pe = payload["pe"] as! [String: Any]
         pe["dl"] = ""
         payload["pe"] = pe
-        let result = openResult(for: tap(payload, action: bodyTap))
+        let result = openResult(for: payload, action: bodyTap)
         XCTAssertEqual(result?.notificationAction.url, "https://example.com/article/123")
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, false)
     }
@@ -608,7 +593,7 @@ final class PEManagerTests: XCTestCase {
         var pe = payload["pe"] as! [String: Any]
         pe["dl"] = ""
         payload["pe"] = pe
-        let result = openResult(for: tap(payload, action: bodyTap))
+        let result = openResult(for: payload, action: bodyTap)
         XCTAssertEqual(opened, ["https://example.com/article/123"])
         XCTAssertEqual(result?.notificationAction.url, "https://example.com/article/123")
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, true)
@@ -619,13 +604,13 @@ final class PEManagerTests: XCTestCase {
         var pe = payload["pe"] as! [String: Any]
         pe["u"] = nil
         payload["pe"] = pe
-        let result = openResult(for: tap(payload, action: bodyTap))
+        let result = openResult(for: payload, action: bodyTap)
         XCTAssertNil(result?.notificationAction.url)
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, false)
     }
 
     func test_buttonTap_idIsNotALink_givesNoUrl() {
-        let result = openResult(for: tap(Fixtures.actionButtonsPayload, action: "yes-id"))
+        let result = openResult(for: Fixtures.actionButtonsPayload, action: "yes-id")
         XCTAssertNil(result?.notificationAction.url)
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, false)
         XCTAssertEqual(result?.notificationAction.actionID, "yes-id")
@@ -635,7 +620,7 @@ final class PEManagerTests: XCTestCase {
         var opened: [String?] = []
         sut.autoHandleDeeplinkURL = { true }
         sut.openLink = { opened.append($0) }
-        let result = openResult(for: tap(Fixtures.actionButtonsPayload, action: "https://example.com/yes"))
+        let result = openResult(for: Fixtures.actionButtonsPayload, action: "https://example.com/yes")
         XCTAssertEqual(opened, ["https://example.com/yes"])
         XCTAssertEqual(result?.notificationAction.url, "https://example.com/yes")
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, true)
@@ -643,10 +628,99 @@ final class PEManagerTests: XCTestCase {
     }
 
     func test_buttonTap_idIsALink_appOpensIt() {
-        let result = openResult(for: tap(Fixtures.actionButtonsPayload, action: "myapp://yes"))
+        let result = openResult(for: Fixtures.actionButtonsPayload, action: "myapp://yes")
         XCTAssertEqual(result?.notificationAction.url, "myapp://yes")
         XCTAssertEqual(result?.notificationAction.urlOpenedBySdk, false)
         XCTAssertEqual(result?.notificationAction.actionID, "myapp://yes")
+    }
+
+    // MARK: - Tap result: actionType and additionalData
+
+    func test_bodyTap_isOpened() {
+        let result = openResult(for: Fixtures.basicAlertPayload, action: bodyTap)
+        XCTAssertEqual(result?.notificationAction.actionType, .opened,
+                       "A tap on the notification itself is .opened, not .taken")
+    }
+
+    func test_buttonTap_isTaken() {
+        let result = openResult(for: Fixtures.actionButtonsPayload, action: "yes-id")
+        XCTAssertEqual(result?.notificationAction.actionType, .taken)
+    }
+
+    func test_bodyTap_additionalDataKeepsActionSelected() {
+        let result = openResult(for: Fixtures.basicAlertPayload, action: bodyTap)
+        XCTAssertEqual(result?.notification.additionalData,
+                       ["foo": "bar", "actionSelected": bodyTap],
+                       "actionSelected is documented, so the SDK keeps adding it next to the sender's data")
+    }
+
+    func test_buttonTap_additionalDataKeepsActionSelected() {
+        let result = openResult(for: Fixtures.basicAlertPayload, action: "yes-id")
+        XCTAssertEqual(result?.notification.additionalData, ["foo": "bar", "actionSelected": "yes-id"])
+    }
+
+    func test_tap_noAdditionalData_getsOnlyActionSelected() {
+        let result = openResult(for: Fixtures.actionButtonsPayload, action: "yes-id")
+        XCTAssertEqual(result?.notification.additionalData, ["actionSelected": "yes-id"])
+    }
+
+    func test_addingActionSelected_payloadWithoutPE_isUnchanged() {
+        let payload: [AnyHashable: Any] = ["aps": ["alert": "x"]]
+        let result = PEManager.addingActionSelected(bodyTap, to: payload)
+        XCTAssertNil(result["pe"])
+    }
+
+    // MARK: - Tap result: the click sent to the backend
+
+    /// The `action` the click request carries: "action1"/"action2" for a button, nil for a body tap.
+    private func clickAction(for payload: [AnyHashable: Any], action: String,
+                             autoOpen: Bool) -> String?? {
+        sut.autoHandleDeeplinkURL = { autoOpen }
+        sut.openLink = { _ in }
+        _ = openResult(for: payload, action: action)
+        return lifecycle.lifecycleCalls.last.map { $0.actionId }
+    }
+
+    private var linkButtonsPayload: [AnyHashable: Any] {
+        var payload = Fixtures.actionButtonsPayload
+        var pe = payload["pe"] as! [String: Any]
+        pe["ab"] = [["a": "https://example.com/yes", "b": "Yes"], ["a": "myapp://no", "b": "No"]]
+        payload["pe"] = pe
+        return payload
+    }
+
+    func test_click_bodyTap_sendsNoAction() {
+        XCTAssertEqual(clickAction(for: Fixtures.basicAlertPayload, action: bodyTap, autoOpen: false), .some(nil))
+        XCTAssertEqual(clickAction(for: Fixtures.deepLinkPayload, action: bodyTap, autoOpen: true), .some(nil))
+    }
+
+    func test_click_buttonTaps_sendTheirPosition() {
+        XCTAssertEqual(clickAction(for: Fixtures.actionButtonsPayload, action: "yes-id", autoOpen: false), "action1")
+        setUp()
+        XCTAssertEqual(clickAction(for: Fixtures.actionButtonsPayload, action: "no-id", autoOpen: true), "action2")
+    }
+
+    func test_click_webLinkButton_appOpensIt_sendsAction1() {
+        XCTAssertEqual(clickAction(for: linkButtonsPayload, action: "https://example.com/yes", autoOpen: false),
+                       "action1")
+    }
+
+    func test_click_webLinkButton_sdkOpensIt_stillSendsAction1() {
+        XCTAssertEqual(clickAction(for: linkButtonsPayload, action: "https://example.com/yes", autoOpen: true),
+                       "action1", "Opening the link must not turn the button click into a body click")
+    }
+
+    func test_click_appLinkButton_sdkOn_sendsAction2() {
+        XCTAssertEqual(clickAction(for: linkButtonsPayload, action: "myapp://no", autoOpen: true), "action2")
+    }
+
+    func test_click_bodyTap_linkSameAsAButton_sendsNoAction() {
+        var payload = linkButtonsPayload
+        var pe = payload["pe"] as! [String: Any]
+        pe["u"] = "https://example.com/yes"
+        payload["pe"] = pe
+        XCTAssertEqual(clickAction(for: payload, action: bodyTap, autoOpen: false), .some(nil),
+                       "A body tap is not a button click even when its link equals a button's ID")
     }
 
     func test_setNotificationOpenHandler_nil_doesNotCrash() {

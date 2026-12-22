@@ -5,6 +5,76 @@ All notable changes to the PushEngage iOS SDK are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-22
+
+### Security
+- **In-app message content is locked down.** Campaign HTML can no longer run its own
+  JavaScript or send data anywhere: no network requests, form submissions, remote scripts or
+  non-YouTube frames. Buttons built in the dashboard editor (`PEBridge.handleAction('…')` or
+  `data-pe-action-id`) keep working, because the SDK now wires them itself.
+- **Links leave the app only when the user taps them.** Automatic redirects and form
+  submissions inside a message are blocked instead of opening Safari.
+- **In-app messages use their own private website storage**, kept in memory and separate
+  from your app's web views and cookies.
+- **The SDK's in-app requests no longer carry your app's cookies.**
+- **Server-provided addresses are used only when they are plain `https` addresses** with no
+  query or fragment, for in-app, push and analytics requests. Otherwise the SDK uses its
+  default.
+
+### Changed
+- Campaign JavaScript, `http` images and media, forms and non-YouTube frames no longer work
+  inside in-app messages. Messages built with the dashboard editor are unaffected.
+- **YouTube videos play inside the message.** Previously they opened in Safari as soon as the
+  message appeared. Message pages now load under the address `https://<your bundle ID>`, which
+  YouTube requires, so image and video hosts see your bundle ID as the referrer. Relative
+  image, style and script links in a message are blocked rather than requested from that
+  address.
+- A malformed campaign is now skipped instead of stopping every campaign from syncing, and a
+  campaign larger than 1 MB is skipped.
+- A message whose content reports an invalid height, or no height within a moment, is shown at
+  its default height instead of staying hidden.
+- A message's display duration now starts when the message appears, not when it starts
+  loading.
+- **Changing the App ID now switches sites cleanly.** The previous site is told the device
+  unsubscribed, its subscriber and in-app data are cleared on the device, and the device
+  registers with the new App ID. Before, the device kept the previous site's subscriber and
+  in-app messages and never registered on the new site.
+
+### Fixed
+- Crashes caused by deeply nested JSON in server responses, campaign rules or push payloads.
+- A crash when an in-app message reported an invalid content height.
+- A crash when a saved server address was invalid; the SDK now falls back to its default.
+- A crash when subscriber attributes, identify fields, alerts or dynamic segments contained
+  NaN or infinite numbers. The call now fails and the app keeps running.
+- Notifications whose image could not be downloaded (for example a non-`https` link) now
+  appear right away instead of waiting for the extension's time limit.
+- A notification image that finished downloading after the extension's time limit could
+  still be attached.
+- A crash when the badge count overflowed.
+- The main thread no longer blocks while the SDK syncs after a notification permission change.
+- When notification permission changed several times in quick succession, the server could
+  end up with an older status. The latest status now always wins.
+- A background SDK task cancelled at the moment it started could never finish.
+- Slow processing of malformed campaign HTML, which could freeze the screen.
+- On sites that delete subscribers when notifications are disabled, turning notifications back
+  on in Settings left the device unsubscribed on the server while the app reported it could
+  receive pushes.
+- Turning notifications back on in Settings re-subscribed a user who had called
+  `unsubscribe()`.
+- `sendGoal` never called its completion handler when the request failed.
+- A push link with an uppercase scheme, such as `HTTPS://`, opened nothing when tapped.
+- A push image whose URL has no usable file extension (for example `image.png&text=…`) was
+  dropped even though it downloaded.
+- An in-app message that had been scrolled could be sized too small after a rotation, leaving
+  its buttons out of reach.
+- A tap on the notification itself was reported to the open handler as a button tap
+  (`actionType` `.taken`). It is now `.opened`, as on Android; button taps stay `.taken`.
+  `actionID` and the `actionSelected` key in `additionalData` are unchanged.
+- With `PushEngageAutoHandleDeeplinkURL` on, a tap on a button whose ID is an `http` or
+  `https` link was counted on the dashboard as a click on the notification, not on the button.
+- A tap on the notification itself was counted as a button click when its link was the same as
+  a button's ID.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added
@@ -145,6 +215,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - Initial release: push notifications for iOS apps.
 
+[1.3.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/1.3.0
 [1.2.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/1.2.0
 [1.1.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/1.1.0
 [1.0.0]: https://github.com/awesomemotive/pushengage-ios-sdk/releases/tag/1.0.0

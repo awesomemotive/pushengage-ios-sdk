@@ -55,12 +55,12 @@ In Xcode, go to **File > Add Package Dependencies** and enter:
 https://github.com/awesomemotive/pushengage-ios-sdk
 ```
 
-Choose **Up to Next Major Version** from `1.2.0`, then link **PushEngage** to your app target and **PushEngageExtension** to your Notification Service / Content Extension target(s). In an Objective-C app, also link **PushEngageExtension** to the app target, so your code can read notification results.
+Choose **Up to Next Major Version** from `1.3.0`, then link **PushEngage** to your app target and **PushEngageExtension** to your Notification Service / Content Extension target(s). In an Objective-C app, also link **PushEngageExtension** to the app target, so your code can read notification results.
 
 In a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/awesomemotive/pushengage-ios-sdk.git", from: "1.2.0")
+.package(url: "https://github.com/awesomemotive/pushengage-ios-sdk.git", from: "1.3.0")
 ```
 
 and depend on `.product(name: "PushEngage", package: "pushengage-ios-sdk")` (app) or
@@ -220,6 +220,7 @@ PushEngage.setNotificationOpenHandler { result in
 |----------|---------------|
 | `url` | The link of what was tapped: the notification's deep link (or its launch URL if it has none) for a body tap, or the button's ID for a button whose ID is a link (`scheme://…`). `nil` when there is no link. |
 | `urlOpenedBySdk` | `true` when the SDK already opened `url` itself, so your app shouldn't open it again. |
+| `actionType` | `.opened` for a tap on the notification itself, `.taken` for a button tap. Before SDK 1.3.0 it was `.taken` for every tap. |
 | `actionID` | For a button tap, the button's ID. For a body tap, the link. `nil` when the SDK opened the link. Kept for existing apps; `url` and `urlOpenedBySdk` are clearer for new code. |
 
 #### Who Opens the Link

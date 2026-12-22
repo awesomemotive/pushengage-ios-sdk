@@ -9,6 +9,9 @@ import Foundation
 
 package class AsyncResultOperation<Success, Failure>: AsyncOperation, @unchecked Sendable where Failure: Error {
 
+    private let resultLock = NSLock()
+    private var isResultClaimed = false
+
     private(set) var result: Result<Success, Failure>? {
         didSet {
             guard let result = result else {return}
@@ -23,7 +26,16 @@ package class AsyncResultOperation<Success, Failure>: AsyncOperation, @unchecked
         fatalError("Make use of finish(with:) instead to ensure a result")
     }
 
+    private func claimResult() -> Bool {
+        resultLock.lock()
+        defer { resultLock.unlock() }
+        guard !isResultClaimed else { return false }
+        isResultClaimed = true
+        return true
+    }
+
     func finish(with result: Result<Success, Failure>) {
+        guard claimResult() else { return }
         self.result = result
         super.finish()
     }
@@ -33,8 +45,12 @@ package class AsyncResultOperation<Success, Failure>: AsyncOperation, @unchecked
     }
 
     func cancel(with error: Failure) {
+        guard claimResult() else { return }
         self.result = .failure(error)
         super.cancel()
+        if isExecuting {
+            super.finish()
+        }
     }
 }
 

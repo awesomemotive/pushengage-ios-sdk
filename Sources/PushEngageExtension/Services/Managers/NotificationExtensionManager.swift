@@ -127,9 +127,9 @@ final class NotificationExtensionManager: NotificationExtensionType {
             return
         }
         
-        var currentBadgeValue = userDefaultDatasource.badgeCount ?? 0
-        currentBadgeValue += increment
-        
+        let (sum, overflow) = (userDefaultDatasource.badgeCount ?? 0).addingReportingOverflow(increment)
+        var currentBadgeValue = overflow ? (increment > 0 ? Int.max : 0) : sum
+
         if currentBadgeValue < 0 {
             currentBadgeValue = 0
         }

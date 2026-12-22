@@ -631,4 +631,20 @@ final class IAMRepositoryTests: XCTestCase {
         XCTAssertEqual(try repository.fetchAllMessages().count, 20)
         XCTAssertEqual(try repository.unsyncedAnalyticsEventCount(), 20)
     }
+
+    // MARK: - App ID change
+
+    func testDeleteAllDataRemovesCampaignsDisplayHistoryAndAnalytics() throws {
+        try repository.saveMessage(campaign(id: "c1"))
+        let stored = try XCTUnwrap(repository.fetchMessage(withId: "c1"))
+        try repository.recordDisplay(for: stored)
+        try repository.recordAnalyticsEvent(type: .impression, messageId: "c1")
+
+        try repository.deleteAllData()
+
+        try waitForMergedValue { try repository.fetchAllMessages().isEmpty }
+        XCTAssertEqual(try repository.fetchAllMessages().count, 0)
+        XCTAssertEqual(try displayRecordCount(), 0)
+        XCTAssertEqual(try repository.unsyncedAnalyticsEventCount(), 0)
+    }
 }
